@@ -56,3 +56,38 @@ path = "fuzz_targets/unpadded.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header2"
+path = "fuzz_targets/header2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layout2"
+path = "fuzz_targets/layout2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table"
+path = "fuzz_targets/table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "leader_text"
+path = "fuzz_targets/leader_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seek_index"
+path = "fuzz_targets/seek_index.rs"
+test = false
+doc = false
+bench = false
