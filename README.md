@@ -225,10 +225,10 @@ a Python version of DvorakDwarf's idea.
 | Output equals input | trailing zero bytes added | byte for byte |
 | Encryption | none | age, always on |
 | What is stored | one file found in the folder | any file or directory, with names |
-| Memory | grows with the file (tens of GB for 100 MB) | constant |
+| Memory | grows with the file (tens of GB for 100 MB) | constant (a passphrase takes about 1 GB for a moment, on purpose) |
 | Check a download | no | `verify`, without a key |
 | Choose settings for a host | trial and error | `calibrate` |
-| Video decoder | runs with all your rights | confined on Linux and macOS |
+| Video decoder | runs with all your rights | confined on Windows, Linux and macOS |
 | Download from a host | built in (pytube) | `fetch` (yt-dlp) |
 
 ## Security
