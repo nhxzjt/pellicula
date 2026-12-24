@@ -8,8 +8,8 @@ use pellicula_format::header2::Kind;
 
 /// The revision of the text this program writes: its length and its CRC-32C. A change of the
 /// text is a new revision (the number in its first line), and these two move with it.
-const REVISION_LEN: usize = 13_118;
-const REVISION_CRC: u32 = 0xee77_4e48;
+const REVISION_LEN: usize = 13_117;
+const REVISION_CRC: u32 = 0xff24_ca61;
 
 #[test]
 fn the_text_is_the_revision_this_program_knows() {

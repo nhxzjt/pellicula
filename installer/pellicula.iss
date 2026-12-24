@@ -16,8 +16,8 @@
 AppId={{F0E42ABD-0C36-4592-B6A2-4BF2F9495A44}
 AppName=Pellicula
 AppVersion={#Version}
-AppPublisher=nhaajtt
-AppPublisherURL=https://github.com/nhaajtt/pellicula
+AppPublisher=nhxzjt
+AppPublisherURL=https://github.com/nhxzjt/pellicula
 DefaultDirName={autopf}\Pellicula
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest

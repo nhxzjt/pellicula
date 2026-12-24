@@ -25,7 +25,7 @@ SMALL = (
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "
     "Encrypted files are stored in this film. It is data, not a film to watch. Format 2. Do not edit "
     "or re-compress it. To get the files back you need Pellicula 0123456789 or newer and your key: "
-    "pellicula decode FILE.mp4 FOLDER pellicula.nhaajt.com github.com/nhaajtt/pellicula "
+    "pellicula decode FILE.mp4 FOLDER pellicula.nhaajt.com github.com/nhxzjt/pellicula "
     "Next: how to read it. How to read it The next pictures carry a text. Skip 24 pixels at the top "
     "and bottom. The rest: squares of 16x16 pixels. Bright = 1, dark = 0. Read by rows, left to right. "
     "8 squares = 1 byte, the first is the high bit. Lay bytes in rows of 3. Down each of the 3 "

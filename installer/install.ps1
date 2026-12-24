@@ -1,13 +1,13 @@
 # Install Pellicula and everything it uses on Windows, then try it out:
 #
-#   irm https://github.com/nhaajtt/pellicula/releases/latest/download/install.ps1 | iex
+#   irm https://github.com/nhxzjt/pellicula/releases/latest/download/install.ps1 | iex
 #
 # Downloads the installer of the latest release, checks it against
 # SHA256SUMS and runs it for the current user. Needs no administrator.
 # With PELLICULA_FROM set to a folder, takes both files from there.
 & {
     $ErrorActionPreference = 'Stop'
-    $repo = 'nhaajtt/pellicula'
+    $repo = 'nhxzjt/pellicula'
     $curl = "$env:SystemRoot\System32\curl.exe"
     $scratch = Join-Path ([IO.Path]::GetTempPath()) "pellicula-$([guid]::NewGuid())"
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'Pellicula needs 64-bit Windows.' }

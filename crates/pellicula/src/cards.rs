@@ -116,7 +116,7 @@ pub(crate) fn cards(version: &str, pictures: usize) -> Vec<(Vec<u8>, u32)> {
         ("  pellicula decode FILE.mp4 FOLDER", SMALL),
         ("", 18),
         ("pellicula.nhaajt.com", SMALL),
-        ("github.com/nhaajtt/pellicula", SMALL),
+        ("github.com/nhxzjt/pellicula", SMALL),
         ("", 18),
         ("Next: how to read it.", SMALL),
     ];

@@ -10,7 +10,7 @@ LINES = [
  ("  pellicula decode FILE.mp4 FOLDER", 64),
  ("", 18),
  ("pellicula.nhaajt.com", 64),
- ("github.com/nhaajtt/pellicula", 64),
+ ("github.com/nhxzjt/pellicula", 64),
  ("", 18),
  ("Next: a plain-text copy of the format.", 64),
 ]

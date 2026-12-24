@@ -249,6 +249,6 @@ still read the data frames from the start and decrypt the age file as
 far as it goes: every complete file before the break is good.
 
 This text is the same in every video of a revision. It is never encrypted
-and holds nothing about the files. Pellicula: github.com/nhaajtt/pellicula
+and holds nothing about the files. Pellicula: github.com/nhxzjt/pellicula
 
 END

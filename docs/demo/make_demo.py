@@ -166,7 +166,7 @@ def end_card(film: Film) -> None:
     for i, point in enumerate(points):
         draw.ellipse((330, 318 + i * 56, 342, 330 + i * 56), fill=ACCENT)
         draw.text((362, 324 + i * 56), point, font=SMALL, fill=TEXT, anchor="lm")
-    draw.text((W // 2, 560), "github.com/nhaajtt/pellicula", font=LEAD, fill=ACCENT, anchor="mm")
+    draw.text((W // 2, 560), "github.com/nhxzjt/pellicula", font=LEAD, fill=ACCENT, anchor="mm")
     film.add(image, int(FPS * 3.5))
 
 
