@@ -119,10 +119,11 @@ get_tools_linux() {
     fi
 
     if ! ffmpeg_works; then
-        echo "Downloading FFmpeg (about 130 MB)..."
-        url=https://github.com/BtbN/FFmpeg-Builds/releases/latest/download
-        name=ffmpeg-master-latest-linux64-gpl.tar.xz
-        download "$url/checksums.sha256" "$scratch/ffmpeg.sums"
+        echo "Downloading FFmpeg (about 65 MB)..."
+        url=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45
+        name=ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz
+        sum=1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173
+        printf '%s  %s\n' "$sum" "$name" >"$scratch/ffmpeg.sums"
         download "$url/$name" "$scratch/$name"
         check "$scratch/$name" "$scratch/ffmpeg.sums"
         tar -xJf "$scratch/$name" -C "$scratch" || die "unpacking FFmpeg needs xz"
