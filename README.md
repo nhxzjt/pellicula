@@ -16,8 +16,9 @@ Every command in the demo is really run by [the script that renders it](docs/dem
   [age](https://age-encryption.org) format before anything is drawn.
 - **Durable.** Three layers of error correction repair damaged frames and
   rebuild lost ones after a host re-encodes or rescales the video.
-- **All or nothing.** A video that was modified, cut short or made for
-  another key fails with an error and writes nothing.
+- **Never a wrong file.** A video that was modified or made for another key
+  fails with an error and writes nothing. So does one that was cut short; in
+  format 2 the files that are whole still come back, and the others are named.
   Pellicula does not prove who made a video: with a public-key recipient,
   everybody who knows the public key can make a new video that opens.
 
@@ -241,16 +242,18 @@ a Python version of DvorakDwarf's idea.
 - Extraction refuses unsafe paths, never overwrites and never leaves the
   destination directory.
 - FFmpeg is limited to local files, MP4/MOV, Matroska/WebM and MPEG-TS, and H.264,
-  HEVC, VP8, VP9 and AV1. On Linux (Landlock) and macOS (`sandbox-exec`) it
-  also runs confined: it can read the one video it is given, write the one
-  file it is asked to create, and use no network. `--sandbox require`
-  refuses to run without that.
-- No `unsafe` code. Parsers are fuzzed and dependencies are checked for
-  advisories on every push and daily.
+  HEVC, VP8, VP9 and AV1. On Windows (AppContainer), Linux (Landlock) and
+  macOS (`sandbox-exec`) it also runs confined: it can read the one video it
+  is given, write the one file it is asked to create, and use no network.
+  `--sandbox require` refuses to run without that.
+- No `unsafe` code outside `pellicula-winbox`, the small crate that starts a
+  confined program on Windows. Parsers are fuzzed and dependencies are checked
+  for advisories on every push and daily.
 
 The [threat model](docs/THREAT_MODEL.md) lists what is covered and the known
-gaps: there is no sandbox on Windows, and the approximate size of what is
-stored stays visible. Report problems as described in
+gaps, among them that the confinement of the downloader is tested less than
+that of FFmpeg, and that the approximate size of what is stored stays visible.
+Report problems as described in
 [SECURITY.md](SECURITY.md).
 
 ## Limits
@@ -258,7 +261,8 @@ stored stays visible. Report problems as described in
 - A host can delete a video or change its encoder. Never keep the only copy
   of something on one, and check that its terms allow this use.
 - Timestamps, permissions and links are not stored.
-- The format is at version 1 and the program is before 1.0.
+- The program is before 1.0. Videos are written in format 1 unless you ask for
+  format 2; version 0.6.1 and older cannot read format 2.
 - The builds are not signed: Windows SmartScreen and macOS Gatekeeper warn
   before the first run. On macOS the app is a plain program, not an `.app`.
 
@@ -274,6 +278,7 @@ stored stays visible. Report problems as described in
 | `pellicula-format` | Frame header, frame body and group protection, as bytes |
 | `pellicula-codec` | Bytes to luma frames and back |
 | `pellicula-archive` | Files and directories, safe to extract |
+| `pellicula-winbox` | Starts a program confined on Windows |
 | `pellicula` | The jobs as a library, and the command-line program; runs FFmpeg |
 | `pellicula-gui` | Desktop app (egui) |
 

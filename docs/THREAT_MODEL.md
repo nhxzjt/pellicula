@@ -44,7 +44,7 @@ artifact.
 | A2 or A3 forges frame headers | Headers are outside the encryption and are treated as hints. A forged header can make decoding fail, never succeed with wrong data. |
 | A2 makes a new video for a public-key recipient | Not prevented. Everyone who knows a public key can make a whole new video that opens with the matching private key. Pellicula does not prove who made a video. What holds: nobody can change, truncate, reorder or mix parts of a given video unnoticed, and nobody without the key can read it. |
 | A3 exploits the parsers | All parsing code is safe Rust (`unsafe` is forbidden in every crate but `pellicula-winbox`, which only starts a confined process) and lengths are bounded before allocation. The header, frame body (with and without trust hints), Reed-Solomon decoder and archive extractor are fuzzed on every push; the stream decoder is covered by property and end-to-end tests. |
-| A3 exploits the video decoder | FFmpeg runs as a separate process, is given paths that cannot be read as options or URLs, and may open only local files, two container families and five video codecs. On Linux, macOS and Windows it is also confined by the operating system (see below). |
+| A3 exploits the video decoder | FFmpeg runs as a separate process, is given paths that cannot be read as options or URLs, and may open only local files, three container families (MP4/MOV, Matroska/WebM, MPEG-TS) and five video codecs. On Linux, macOS and Windows it is also confined by the operating system (see below). |
 | A3 makes the passphrase check expensive | The scrypt cost read from a video is capped (2^22: at most 4 GiB of memory and some seconds). A video locked on a fast PC uses 2^20, which is 1 GiB for whoever opens it with the passphrase; a key file needs none of this. |
 | A3 decompression bomb | LZ4 cannot expand by more than about 255 times. `decode` writes at most the free space of the folder it writes into (less 64 MB) unless `--max-size` says otherwise, refuses archives of more than 500,000 entries or 64 MB of names, and refuses a path that would be too long to open later. |
 | A3 archive path tricks | The archive format has no links or absolute paths. Extraction goes into a directory that must not exist, refuses unsafe names, never overwrites, and never writes through a directory it did not create. |
@@ -88,9 +88,12 @@ downloader has a container of its own.
   its own, SHA-256 checked) with `--allow-all` inside the helper could not
   read or list a neighbouring folder, write or overwrite a file there, list the
   user profile or start `cmd.exe`, and could write in its folder and reach the
-  network; the same script outside the helper did all of it. yt-dlp itself was
-  not run under that probe, Linux and macOS were not run for Deno, and the
-  macOS check is a unit test that runs only in CI. Only `fetch` runs them, and
+  network; the same script outside the helper did all of it. A real download
+  with yt-dlp and Deno from YouTube worked confined on Windows, and the installer
+  tests download a file on every push, on Windows with `--sandbox require`, on Linux
+  and macOS with the default; what yt-dlp itself can reach was not probed. On Linux it may also read the
+  file that `/etc/resolv.conf` points to. Linux and macOS were not run for Deno, and
+  the macOS check is a unit test that runs only in CI. Only `fetch` runs them, and
   only for an address the person types.
 - **The Windows sandbox changes access lists for the time of a run.** The
   container's identity is added to the FFmpeg folder, the input and the output

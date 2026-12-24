@@ -288,7 +288,9 @@ memory and 120 seconds. Good means exit status 0 or 1; a panic, a crash, a timeo
 memory limit are failures.
 
 2026-12-24, program built from `a11af21`: 816 runs with eight seeds, **0 failures**, most memory
-441 MB, longest run 27.6 s (eight parts side by side).
+441 MB, longest run 27.6 s (eight parts side by side). The same day, with the script as it is
+in `tools` now (`list` reads with the key too), program built from `aec567c`: 612 runs with six other
+seeds, **0 failures**, most memory 437 MB, longest run 37.0 s (six parts side by side).
 
 The first runs used a passphrase, and 74 of 432 ended at the memory limit. The cause is not the hostile
 data: opening with a passphrase needs 1 GiB for scrypt, and the undamaged videos ended the same way at
@@ -318,7 +320,30 @@ Full disk (Linux, a small file system in memory, `encode` and `decode` of format
 with exit status 1 and says that the disk is full, nothing under a real name is incomplete, and the same
 command works once there is room.
 
-## B6. Size, speed, memory (the part without FFmpeg)
+## B6. Size, speed, memory
+
+With the real programs: `python tools/size_speed.py WORK SUMMARY.json --pellicula PROGRAM` stores one
+file of random bytes for a key file, lists it, decodes it and compares every byte. 2026-12-24, program
+built from `590802e`, Windows 11, Core i9-14900KS, FFmpeg 9.0.1, `--preset balanced`, one run each, on a
+PC that did little else. Random bytes cannot be compressed, so this is the worst case for the size.
+
+| File (MiB) | Format | Video | Video / file | `encode` | `list` | `decode` | Bytes equal |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | 5.2 MB | 4.95 | 1.9 s | 0.9 s | 0.9 s | yes |
+| 1 | 2 | 9.5 MB | 9.03 | 7.5 s | 3.9 s | 5.9 s | yes |
+| 20 | 1 | 98.2 MB | 4.68 | 49.8 s | 11.9 s | 12.0 s | yes |
+| 20 | 2 | 104.9 MB | 5.00 | 46.0 s | 2.7 s | 17.4 s | yes |
+| 200 | 1 | 976.9 MB | 4.66 | 347.8 s | 104.1 s | 85.6 s | yes |
+| 200 | 2 | 1 012.3 MB | 4.83 | 404.7 s | 4.0 s | 152.1 s | yes |
+
+The most memory of all processes of a run together, FFmpeg included, stays the same from 1 MB to
+200 MB: `encode` 1 188 to 1 198 MB in format 1 and 1 274 to 1 290 MB in format 2, `decode` 240 to
+248 MB and 348 to 353 MB. What this says: format 2 lists a long video in seconds whatever its length;
+it costs 4 MB of video more for a small file, 4 to 7 % more for a larger one, and a full `decode` takes
+longer than in format 1 (1.8 times at 200 MB).
+
+### Without FFmpeg
+
 
 `crates/pellicula-codec/tests/stream_big.rs` (ignored, `--ignored`): `Encoder2` (depth 11, groups 223 + 32,
 cell size 4) is fed bytes of a generator, its frames go one by one to `Reader2` through a
@@ -334,9 +359,7 @@ process every 0.1 s):
 | 4 GiB | 321 096 | 125.4 s (34 MB/s) | 75.8 MiB | yes |
 
 The peak stops growing at about 75 MiB (writer and reader in one process: one superblock each, about
-34 MB). Not measured: the size of the video and the time of `encode` and `decode` with FFmpeg for 1, 20 and
-200 MB (the matrix shows the size of the 3 MB album: 15 to 26 MB depending on the setting), and a stream
-of 4 GiB through the real programs.
+34 MB). Not measured: a stream of 4 GiB through the real programs.
 
 ## Repeats
 
