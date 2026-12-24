@@ -1,6 +1,6 @@
 # Pellicula
 
-[![CI](https://github.com/nhaajtt/pellicula/actions/workflows/ci.yml/badge.svg)](https://github.com/nhaajtt/pellicula/actions/workflows/ci.yml)
+[![CI](https://github.com/nhxzjt/pellicula/actions/workflows/ci.yml/badge.svg)](https://github.com/nhxzjt/pellicula/actions/workflows/ci.yml)
 
 Store files as video that survives lossy re-encoding, and get them back
 byte for byte. Encrypted, error-corrected, written in Rust.
@@ -24,11 +24,11 @@ Every command in the demo is really run by [the script that renders it](docs/dem
 One command installs Pellicula and everything it uses (FFmpeg, yt-dlp, Deno),
 puts it on your PATH and tries it out. On Windows, in PowerShell:
 
-    irm https://raw.githubusercontent.com/nhaajtt/pellicula/main/installer/install.ps1 | iex
+    irm https://raw.githubusercontent.com/nhxzjt/pellicula/main/installer/install.ps1 | iex
 
 On Linux (x86-64) and macOS (Apple silicon, needs [Homebrew](https://brew.sh)):
 
-    curl -fsSL https://raw.githubusercontent.com/nhaajtt/pellicula/main/installer/install.sh | sh
+    curl -fsSL https://raw.githubusercontent.com/nhxzjt/pellicula/main/installer/install.sh | sh
 
 Then type `pellicula`. Run the same command again to update, and
 `pellicula doctor` to see whether every part works.
@@ -44,7 +44,7 @@ from the projects themselves and is compared with the checksums they publish:
 | Administrator | no | only for apt | no |
 | Uninstall | Settings, Apps | delete the files | delete the files |
 
-**By hand.** [Releases](https://github.com/nhaajtt/pellicula/releases) have the
+**By hand.** [Releases](https://github.com/nhxzjt/pellicula/releases) have the
 Windows installer (`...-windows-setup.exe`), which does the same with a few
 clicks, and archives with the two programs: `pellicula`, for the terminal, and
 `pellicula-gui`, the desktop app. They are not signed, so Windows asks before
