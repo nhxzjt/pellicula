@@ -258,7 +258,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [header, frame_body, reed_solomon, archive]
+        target:
+          - header
+          - frame_body
+          - reed_solomon
+          - archive
+          - header2
+          - layout2
+          - table
+          - leader_text
+          - seek_index
     env:
       RUSTUP_TOOLCHAIN: nightly # libFuzzer needs the nightly compiler
       FUZZ_TARGET: ${{ matrix.target }}

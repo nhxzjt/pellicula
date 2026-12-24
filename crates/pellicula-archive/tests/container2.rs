@@ -254,6 +254,20 @@ fn hostile_tables_are_refused_before_anything_is_allocated_by_their_claims() {
 }
 
 #[test]
+fn a_file_that_claims_every_byte_there_can_be_is_refused_not_added_up() {
+    let whole = assemble(&[("a", &[])], None);
+    let n = whole.len();
+    let toc_offset = u64::from_be_bytes(whole[n - 12..n - 4].try_into().unwrap()) as usize;
+    let toc_len = u32::from_be_bytes(whole[n - 4..].try_into().unwrap()) as usize;
+    let stored = toc_offset + toc_len - 16;
+    for claim in [u64::MAX, u64::MAX - 8, u64::MAX / 2] {
+        let mut bytes = whole.clone();
+        bytes[stored..stored + 8].copy_from_slice(&claim.to_be_bytes());
+        assert!(matches!(open_list(&bytes), Err(ArchiveError::Malformed(_))), "{claim}");
+    }
+}
+
+#[test]
 fn damage_to_a_whole_container_is_refused_not_trusted() {
     let t = Tmp::new("tamper");
     tree(&t.0);

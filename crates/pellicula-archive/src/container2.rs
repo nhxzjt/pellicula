@@ -422,13 +422,14 @@ impl Entry {
     /// Where the record ends: the offset of the next one.
     #[must_use]
     pub fn end(&self) -> u64 {
-        self.offset + self.record_len()
+        self.offset.saturating_add(self.record_len())
     }
 
     fn record_len(&self) -> u64 {
         let head = if self.dir { 1 } else { 2 };
         let sizes = if self.dir { 0 } else { 16 };
-        head + 2 + big(self.path.len()) + big(self.extra.len()) + sizes + self.stored
+        let around = head + 2 + big(self.path.len()) + big(self.extra.len()) + sizes;
+        self.stored.saturating_add(around)
     }
 }
 
@@ -1251,7 +1252,7 @@ pub fn unpack<R: Read>(
             }
             summary.files += 1;
         }
-        pos += e.record_len();
+        pos = pos.saturating_add(e.record_len());
         records.push(e);
     };
     // the table: its first byte was read already

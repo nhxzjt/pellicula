@@ -188,6 +188,9 @@ fn read_with<T>(
     luma: &[u8],
     parse: impl Fn(&[u8; header::ENCODED_LEN]) -> Option<(T, [u8; header::ENCODED_LEN])>,
 ) -> Option<(T, f32)> {
+    if luma.len() != FRAME_LEN {
+        return None;
+    }
     let top = means(luma, 0, HEADER_CELL, HEADER_COLS, HEADER_BITS);
     let bottom = means(luma, HEIGHT - HEADER_BAND, HEADER_CELL, HEADER_COLS, HEADER_BITS);
     let both: Vec<f32> = top.iter().zip(&bottom).map(|(&a, &b)| f32::midpoint(a, b)).collect();
@@ -297,5 +300,14 @@ mod tests {
         sum.add(&copies[1]);
         sum.add(&copies[2]);
         assert_eq!(sum.body(layout, threshold).unwrap(), payload);
+    }
+
+    #[test]
+    fn a_picture_of_another_size_has_no_header() {
+        for len in [0, 1, FRAME_LEN - 1, FRAME_LEN + 1] {
+            let luma = vec![0; len];
+            assert!(read_header(&luma).is_none() && read_header2(&luma).is_none());
+            assert!(read_version(&luma).is_none());
+        }
     }
 }
