@@ -70,6 +70,7 @@ fn probe_with(
         write_dirs: &extra.write_dirs,
         network: extra.network,
         processes: extra.processes.max(1),
+        container: None,
         stdin: nothing.as_handle(),
         stdout: out.as_handle(),
         stderr: out.as_handle(),

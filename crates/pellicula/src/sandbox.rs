@@ -83,14 +83,21 @@ pub(crate) fn quiet(cmd: &mut Command) -> &mut Command {
 }
 
 /// A command that runs `program`, confined according to the current mode.
-pub(crate) fn command(program: &OsStr, grant: &Grant<'_>) -> Result<Command> {
-    let mut cmd = match mode() {
-        Mode::Off => Command::new(program),
+pub(crate) fn command(program: &OsStr, grant: &Grant<'_>) -> Result<(Command, Hold)> {
+    let (mut cmd, hold) = match mode() {
+        Mode::Off => (Command::new(program), Hold::default()),
         mode => confined(program, grant, mode == Mode::Require)?,
     };
     quiet(&mut cmd);
-    Ok(cmd)
+    Ok((cmd, hold))
 }
+
+#[cfg(windows)]
+pub(crate) use crate::keeper::Hold;
+
+#[cfg(not(windows))]
+#[derive(Default)]
+pub(crate) struct Hold;
 
 /// A command that runs the downloader `program` (yt-dlp, and the Deno it
 /// starts) confined: it may use the network, write only inside `folder`,
@@ -186,7 +193,7 @@ fn confined_download(
 /// Whether FFmpeg can be confined here. False if it cannot even be started.
 pub(crate) fn works(ffmpeg: &OsStr) -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
-    let Ok(mut cmd) = confined(ffmpeg, &Grant::Read(&me), true) else { return false };
+    let Ok((mut cmd, _hold)) = confined(ffmpeg, &Grant::Read(&me), true) else { return false };
     cmd.arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     quiet(&mut cmd).status().is_ok_and(|status| status.success())
 }
@@ -216,6 +223,8 @@ struct Helper {
     /// Most processes the program may have at once (Windows).
     #[arg(long, default_value_t = 1)]
     processes: u32,
+    #[arg(long)]
+    container: Option<String>,
     /// Program and its arguments.
     #[arg(last = true, required = true)]
     command: Vec<OsString>,
@@ -233,6 +242,8 @@ struct Rules {
     /// Only Windows limits the number of processes; Landlock does not.
     #[cfg_attr(not(windows), allow(dead_code))]
     processes: u32,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    container: Option<String>,
 }
 
 /// Every program that runs jobs must call this first thing in `main`: when
@@ -243,7 +254,12 @@ struct Rules {
 pub fn helper() -> Option<std::process::ExitCode> {
     let mut args = std::env::args_os();
     let me = args.next()?;
-    if args.next()? != "sandbox-exec" {
+    let word = args.next()?;
+    #[cfg(windows)]
+    if word == crate::keeper::WORD {
+        return Some(crate::keeper::serve());
+    }
+    if word != "sandbox-exec" {
         return None;
     }
     let report = |error: &dyn std::fmt::Display| {
@@ -261,6 +277,7 @@ pub fn helper() -> Option<std::process::ExitCode> {
                 write_dirs: h.write_dir,
                 net: h.net,
                 processes: h.processes,
+                container: h.container,
             };
             enter(&rules, &h.command).unwrap_or_else(|e| report(&e))
         }
@@ -269,7 +286,7 @@ pub fn helper() -> Option<std::process::ExitCode> {
 }
 
 #[cfg(any(target_os = "linux", windows))]
-fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<Command> {
+fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<(Command, Hold)> {
     // The rules are applied by this same program, started again, just
     // before it turns into `program`.
     let me = std::env::current_exe().context("cannot find this program to confine FFmpeg")?;
@@ -278,20 +295,37 @@ fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<Command
     if require {
         cmd.arg("--require");
     }
+    #[cfg(windows)]
+    if let Some((real, container, hold)) = held(program, grant) {
+        cmd.arg("--container").arg(container).arg("--").arg(real);
+        return Ok((cmd, hold));
+    }
     match grant {
         Grant::Read(path) => cmd.arg("--read").arg(path),
         Grant::Write(path) => cmd.arg("--write").arg(path),
     };
     cmd.arg("--").arg(program);
-    Ok(cmd)
+    Ok((cmd, Hold::default()))
+}
+
+#[cfg(windows)]
+fn held(program: &OsStr, grant: &Grant<'_>) -> Option<(PathBuf, String, Hold)> {
+    use pellicula_winbox::Access;
+    let real = locate(program).ok()?;
+    let (file, access) = match grant {
+        Grant::Read(path) => (path, Access::Read),
+        Grant::Write(path) => (path, Access::ReadWrite),
+    };
+    let (container, hold) = crate::keeper::hold(&real, file, access)?;
+    Some((real, container, hold))
 }
 
 #[cfg(target_os = "macos")]
-fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<Command> {
+fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<(Command, Hold)> {
     const TOOL: &str = "/usr/bin/sandbox-exec";
     if !Path::new(TOOL).is_file() {
         anyhow::ensure!(!require, "{TOOL} is missing, so FFmpeg cannot be confined");
-        return Ok(Command::new(program));
+        return Ok((Command::new(program), Hold));
     }
     let quoted = |path: &Path| -> Result<String> {
         let real = std::fs::canonicalize(path)
@@ -314,15 +348,15 @@ fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<Command
     profile.push_str(&rule);
     let mut cmd = Command::new(TOOL);
     cmd.arg("-p").arg(profile).arg(program);
-    Ok(cmd)
+    Ok((cmd, Hold))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn confined(program: &OsStr, _grant: &Grant<'_>, require: bool) -> Result<Command> {
+fn confined(program: &OsStr, _grant: &Grant<'_>, require: bool) -> Result<(Command, Hold)> {
     if require {
         bail!("this system offers no way to confine FFmpeg; run without --sandbox require");
     }
-    Ok(Command::new(program))
+    Ok((Command::new(program), Hold))
 }
 
 /// Run `command` confined and exit with its status. This is what the hidden
@@ -435,6 +469,7 @@ fn enter_here(rules: &Rules, command: &[OsString]) -> Result<std::process::ExitC
         write_dirs: &rules.write_dirs,
         network: rules.net,
         processes: rules.processes,
+        container: rules.container.as_deref(),
         stdin: stdin.as_handle(),
         stdout: stdout.as_handle(),
         stderr: stderr.as_handle(),
@@ -479,7 +514,7 @@ fn locate(program: &OsStr) -> Result<PathBuf> {
             })
             .with_context(|| format!("cannot find {}", Path::new(program).display()))?
     };
-    let real = std::fs::canonicalize(&found)
+    let real = std::fs::canonicalize(crate::launcher::real_program(&found))
         .with_context(|| format!("cannot find {}", found.display()))?;
     // `icacls` does not take the `\\?\` form canonicalize returns.
     let text = real.to_string_lossy();
@@ -498,7 +533,7 @@ fn enter_here(rules: &Rules, command: &[OsString]) -> Result<std::process::ExitC
         (Some(path), None) => Grant::Read(path),
         (None, None) => anyhow::bail!("name a file with --read or --write"),
     };
-    let status = confined(program, &grant, require)?.args(args).status()?;
+    let status = confined(program, &grant, require)?.0.args(args).status()?;
     Ok(if status.success() {
         std::process::ExitCode::SUCCESS
     } else {

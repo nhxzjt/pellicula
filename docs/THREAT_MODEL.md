@@ -67,6 +67,18 @@ against a probe program: it cannot read a neighbouring file, write one,
 connect to a listening socket on this computer or start another program
 (`crates/pellicula-winbox/tests/confinement.rs`).
 
+On Windows every FFmpeg of one run of Pellicula shares one container, made
+when the first one starts. A small second process of Pellicula
+(`sandbox-keep`, no window, no network, spoken to only through its own pipe)
+holds the container and the rights. A right on a video is taken away as soon
+as the FFmpeg that reads it has ended; the right on FFmpeg's folder and the
+container go when Pellicula ends, also when it is stopped from outside. What
+a loss of power leaves behind is removed by later runs, eight containers at
+a time. What this means: two FFmpegs of the same run are not confined from
+each other (a volume of a set could disturb the reading of another volume,
+which the checks on every frame and file then show); two runs are. The
+downloader has a container of its own.
+
 ## Known gaps
 
 - **yt-dlp and Deno are confined, but the proof is thin.** `fetch` runs them

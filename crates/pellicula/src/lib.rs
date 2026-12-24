@@ -13,7 +13,11 @@ pub mod doctor;
 mod f2;
 mod fetch;
 mod ffmpeg;
+#[cfg(windows)]
+mod keeper;
 pub mod keys;
+#[cfg(windows)]
+mod launcher;
 pub mod locale;
 pub mod meter;
 pub mod ops;

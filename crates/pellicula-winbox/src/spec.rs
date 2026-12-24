@@ -31,6 +31,8 @@ pub struct Spec<'a> {
     /// How many processes it may have at once, itself included; one means
     /// it may not start another program.
     pub processes: u32,
+    #[allow(missing_docs)]
+    pub container: Option<&'a str>,
     /// What it gets as standard input.
     pub stdin: BorrowedHandle<'a>,
     /// What it gets as standard output.
@@ -46,12 +48,12 @@ pub struct Spec<'a> {
 /// When the container cannot be made, a right cannot be given, or the
 /// program cannot be started. Nothing runs unconfined in that case.
 pub fn run(spec: &Spec<'_>) -> io::Result<u32> {
-    let container = Container::create()?;
+    let container = spec.container.map_or_else(Container::create, Container::named)?;
     let mut grants = Vec::new();
     // Often the folder is readable by every container already (Program
     // Files), and changing it then needs rights nobody has; the program then
     // starts or fails to start, and either is honest.
-    if let Some(folder) = spec.program.parent() {
+    if let (None, Some(folder)) = (spec.container, spec.program.parent()) {
         grants.extend(container.grant(folder, "(OI)(CI)(RX)"));
     }
     for path in spec.read {

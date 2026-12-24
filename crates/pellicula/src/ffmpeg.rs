@@ -47,10 +47,10 @@ fn file_url(path: &Path) -> OsString {
     url
 }
 
-fn base(program: &OsStr, grant: &Grant<'_>) -> Result<Command> {
-    let mut cmd = sandbox::command(program, grant)?;
+fn base(program: &OsStr, grant: &Grant<'_>) -> Result<(Command, sandbox::Hold)> {
+    let (mut cmd, hold) = sandbox::command(program, grant)?;
     cmd.args(["-hide_banner", "-loglevel", "error"]);
-    Ok(cmd)
+    Ok((cmd, hold))
 }
 
 fn spawn(mut cmd: Command, program: &OsStr) -> Result<Child> {
@@ -74,6 +74,7 @@ fn finish(child: &mut Child, what: &str) -> Result<()> {
 pub(crate) struct VideoWriter {
     child: Child,
     stdin: Option<BufWriter<ChildStdin>>,
+    _hold: sandbox::Hold,
 }
 
 impl VideoWriter {
@@ -89,7 +90,7 @@ impl VideoWriter {
         // allowed to write this one file and nothing else.
         std::fs::File::create(output)
             .with_context(|| format!("cannot create {}", output.display()))?;
-        let mut cmd = base(program, &Grant::Write(output))?;
+        let (mut cmd, hold) = base(program, &Grant::Write(output))?;
         cmd.args(["-y", "-f", "rawvideo", "-pix_fmt", "gray", "-video_size", SIZE])
             .args(["-framerate", &fps.to_string(), "-i", "pipe:0", "-an"])
             .args(["-c:v", "libx264", "-preset", "veryfast", "-crf", &crf.to_string()])
@@ -100,7 +101,8 @@ impl VideoWriter {
             .stdout(Stdio::null());
         let mut child = spawn(cmd, program)?;
         let stdin = child.stdin.take().context("FFmpeg has no input pipe")?;
-        Ok(Self { child, stdin: Some(BufWriter::with_capacity(FRAME_LEN, stdin)) })
+        let stdin = Some(BufWriter::with_capacity(FRAME_LEN, stdin));
+        Ok(Self { child, stdin, _hold: hold })
     }
 
     pub(crate) fn write(&mut self, luma: &[u8]) -> Result<()> {
@@ -133,6 +135,7 @@ pub(crate) struct VideoReader {
     stdout: BufReader<ChildStdout>,
     /// What FFmpeg wrote to its error stream, shown only if it fails.
     complaints: Option<JoinHandle<String>>,
+    _hold: sandbox::Hold,
 }
 
 /// Most of the error stream worth keeping.
@@ -155,7 +158,7 @@ impl VideoReader {
     }
 
     fn open_from(program: &OsStr, input: &Path, before_input: &[&str]) -> Result<Self> {
-        let mut cmd = base(program, &Grant::Read(input))?;
+        let (mut cmd, hold) = base(program, &Grant::Read(input))?;
         cmd.args(["-nostdin", "-protocol_whitelist", "file,pipe"])
             .args(before_input)
             .args(["-format_whitelist", FORMATS, "-codec_whitelist", CODECS])
@@ -182,6 +185,7 @@ impl VideoReader {
             child,
             stdout: BufReader::with_capacity(FRAME_LEN, stdout),
             complaints: Some(complaints),
+            _hold: hold,
         })
     }
 

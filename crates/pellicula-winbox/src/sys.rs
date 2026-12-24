@@ -5,7 +5,7 @@
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::RawHandle;
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
@@ -76,6 +76,7 @@ pub(crate) struct Profile {
     name: Vec<u16>,
     sid: PSID,
     text: String,
+    owned: bool,
 }
 
 // SAFETY: the identity is plain read-only memory owned by this value.
@@ -100,15 +101,14 @@ impl Profile {
             )
         };
         if made == ALREADY_EXISTS {
-            // SAFETY: as above, for an existing profile.
-            let derived =
-                unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &raw mut sid) };
-            if derived < 0 {
-                return Err(io::Error::from_raw_os_error(derived));
-            }
+            sid = derive(&name)?;
         } else if made < 0 {
             return Err(io::Error::from_raw_os_error(made));
         }
+        Self::from_sid(name, sid, true)
+    }
+
+    fn from_sid(name: Vec<u16>, sid: PSID, owned: bool) -> io::Result<Self> {
         let text = match sid_text(sid) {
             Ok(text) => text,
             Err(error) => {
@@ -117,7 +117,13 @@ impl Profile {
                 return Err(error);
             }
         };
-        Ok(Self { name, sid, text })
+        Ok(Self { name, sid, text, owned })
+    }
+
+    pub(crate) fn existing(name: &str, owned: bool) -> io::Result<Self> {
+        let name = wide(name);
+        let sid = derive(&name)?;
+        Self::from_sid(name, sid, owned)
     }
 
     pub(crate) fn sid_text(&self) -> &str {
@@ -130,9 +136,27 @@ impl Drop for Profile {
         // SAFETY: `name` is NUL-terminated; `sid` was returned by Windows and
         // is freed once, after the profile that names it is deleted.
         unsafe {
-            DeleteAppContainerProfile(self.name.as_ptr());
+            if self.owned {
+                DeleteAppContainerProfile(self.name.as_ptr());
+            }
             FreeSid(self.sid);
         }
+    }
+}
+
+fn derive(name: &[u16]) -> io::Result<PSID> {
+    let mut sid: PSID = null_mut();
+    // SAFETY: as above, for an existing profile.
+    let derived = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &raw mut sid) };
+    if derived < 0 { Err(io::Error::from_raw_os_error(derived)) } else { Ok(sid) }
+}
+
+#[allow(missing_docs, clippy::undocumented_unsafe_blocks)]
+pub fn keep_streams_from_children() {
+    let streams =
+        [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()];
+    for stream in streams {
+        unsafe { SetHandleInformation(stream, HANDLE_FLAG_INHERIT, 0) };
     }
 }
 

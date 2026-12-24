@@ -21,7 +21,7 @@ pub(crate) fn ffprobe_for(ffmpeg: &OsStr) -> OsString {
 /// Estimated number of video frames in `input`.
 pub(crate) fn frame_count(ffmpeg: &OsStr, input: &Path) -> Option<u64> {
     let program = ffprobe_for(ffmpeg);
-    let mut cmd = sandbox::command(&program, &Grant::Read(input)).ok()?;
+    let (mut cmd, _hold) = sandbox::command(&program, &Grant::Read(input)).ok()?;
     let mut url = OsString::from("file:");
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     cmd.args(["-v", "error", "-protocol_whitelist", "file"])
@@ -41,7 +41,7 @@ pub(crate) fn frame_count(ffmpeg: &OsStr, input: &Path) -> Option<u64> {
 /// Duration in seconds and frame rate of `input`, if its container says.
 pub(crate) fn timing(ffmpeg: &OsStr, input: &Path) -> Option<(f64, f64)> {
     let program = ffprobe_for(ffmpeg);
-    let mut cmd = sandbox::command(&program, &Grant::Read(input)).ok()?;
+    let (mut cmd, _hold) = sandbox::command(&program, &Grant::Read(input)).ok()?;
     let mut url = OsString::from("file:");
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     cmd.args(["-v", "error", "-protocol_whitelist", "file"])
@@ -62,7 +62,7 @@ pub(crate) fn timing(ffmpeg: &OsStr, input: &Path) -> Option<(f64, f64)> {
 /// times of the packets of the first frames: no picture is decoded. Counted from the first frame.
 pub(crate) fn time_of_frame(ffmpeg: &OsStr, input: &Path, index: u64) -> Option<f64> {
     let program = ffprobe_for(ffmpeg);
-    let mut cmd = sandbox::command(&program, &Grant::Read(input)).ok()?;
+    let (mut cmd, _hold) = sandbox::command(&program, &Grant::Read(input)).ok()?;
     let mut url = OsString::from("file:");
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     // some packets more than the frames wanted: a frame shown early can come later in the file
