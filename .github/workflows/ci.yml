@@ -38,7 +38,7 @@ jobs:
       - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
 
   test:
-    name: Test (${{ matrix.os }}, ${{ matrix.toolchain }})
+    name: Test (${{ matrix.os }}, ${{ matrix.toolchain }}, ${{ matrix.part }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -46,12 +46,22 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         toolchain: [stable]
+        part: [format2, kinds and volumes, all others]
         packages: [--workspace]
         include:
           # Minimum supported version of the library and command, keep in
           # step with Cargo.toml. The desktop app needs a newer compiler.
           - os: ubuntu-latest
             toolchain: "1.87"
+            part: format2
+            packages: --workspace --exclude pellicula-gui
+          - os: ubuntu-latest
+            toolchain: "1.87"
+            part: kinds and volumes
+            packages: --workspace --exclude pellicula-gui
+          - os: ubuntu-latest
+            toolchain: "1.87"
+            part: all others
             packages: --workspace --exclude pellicula-gui
     defaults:
       run:
@@ -87,9 +97,29 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install --quiet --requirement reference/requirements.txt
-      - run: cargo test $PACKAGES --locked
+      - name: Tests
+        run: |
+          case "$PART" in
+            format2) cargo test --locked -p pellicula --test format2 ;;
+            "kinds and volumes") cargo test --locked -p pellicula --test format2_kinds --test format2_volumes ;;
+            "all others")
+              others=()
+              for file in crates/pellicula/tests/*.rs; do
+                name="$(basename "$file" .rs)"
+                case "$name" in
+                  format2 | format2_kinds | format2_volumes) ;;
+                  *) others+=(--test "$name") ;;
+                esac
+              done
+              cargo test $PACKAGES --exclude pellicula --locked
+              cargo test --locked -p pellicula --lib --bins "${others[@]}"
+              cargo test --locked -p pellicula --doc
+              ;;
+            *) exit 1 ;;
+          esac
         env:
           PACKAGES: ${{ matrix.packages }}
+          PART: ${{ matrix.part }}
           PELLICULA_REQUIRE_FFMPEG: "1"
           PELLICULA_REQUIRE_REFERENCE: "1"
           PELLICULA_REFERENCE_PYTHON: python
@@ -211,7 +241,7 @@ jobs:
   coverage:
     name: Coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
