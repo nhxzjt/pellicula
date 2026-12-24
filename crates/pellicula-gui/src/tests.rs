@@ -4,7 +4,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Instant;
 
-use eframe::egui::{Key, Vec2, accesskit::Role, vec2};
+use eframe::egui::{
+    Context, Key, RawInput, Vec2, ViewportCommand, ViewportEvent, accesskit::Role, vec2,
+};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use pellicula::film::{Cells, Damage, Film, Lying, Place, Reel, Stretch};
@@ -59,7 +61,7 @@ fn all_tools() -> Tools {
 }
 
 pub(crate) fn window<'a>(size: Vec2, scale: f32, lang: Lang, setup: Setup) -> Harness<'a, App> {
-    let ctx = eframe::egui::Context::default();
+    let ctx = Context::default();
     let mut app = App::with(&ctx, all_tools, None, lang);
     setup(&mut app);
     let mut harness = Harness::builder()
@@ -67,7 +69,14 @@ pub(crate) fn window<'a>(size: Vec2, scale: f32, lang: Lang, setup: Setup) -> Ha
         .with_pixels_per_point(scale)
         .with_context_setup(dress)
         .allow_missing_glyphs()
-        .build_ui_state(|ui, app: &mut App| app.draw(ui), app);
+        .build_ui_state(
+            |ui, app: &mut App| {
+                let ctx = ui.ctx().clone();
+                app.think(&ctx);
+                app.draw(ui);
+            },
+            app,
+        );
     harness.run_steps(3);
     harness
 }
@@ -495,7 +504,7 @@ fn closing_during_a_job_asks_once_and_then_stops_it() {
     let close = |harness: &mut Harness<'_, App>| {
         let id = harness.input().viewport_id;
         let events = &mut harness.input_mut().viewports.entry(id).or_default().events;
-        events.push(eframe::egui::ViewportEvent::Close);
+        events.push(ViewportEvent::Close);
         harness.step();
         harness.input_mut().viewports.entry(id).or_default().events.clear();
         harness.run_steps(2);
@@ -511,6 +520,27 @@ fn closing_during_a_job_asks_once_and_then_stops_it() {
     harness.run_steps(2);
     let job = harness.state().job.as_ref().unwrap();
     assert!(job.is_stopping && job.meters.iter().all(|m| m.is_cancelled()));
+}
+
+#[test]
+fn a_minimised_window_still_asks_and_still_notices_the_end_of_a_job() {
+    let ctx = Context::default();
+    let mut app = App::with(&ctx, all_tools, None, Lang::En);
+    let send = work(&mut app, Task::Make, Doing::Making, film(30.0));
+    let mut input = RawInput::default();
+    let hidden = input.viewports.entry(input.viewport_id).or_default();
+    hidden.minimized = Some(true);
+    hidden.events.push(ViewportEvent::Close);
+    let told = ctx.run_logic(&input, |ctx| app.think(ctx));
+    let commands = &told.viewport_commands[&input.viewport_id];
+    for expected in [ViewportCommand::CancelClose, ViewportCommand::Minimized(false)] {
+        assert!(commands.contains(&expected), "{commands:?}");
+    }
+    assert!(app.is_asking && !app.job.as_ref().unwrap().is_stopping);
+    input.viewports.entry(input.viewport_id).or_default().events.clear();
+    send.send(Outcome::Stopped).unwrap();
+    let _ = ctx.run_logic(&input, |ctx| app.think(ctx));
+    assert!(app.job.is_none() && app.done.is_some() && !app.is_asking);
 }
 
 #[test]

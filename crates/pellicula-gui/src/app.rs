@@ -260,6 +260,10 @@ impl App {
             return;
         }
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if ctx.input(|i| i.viewport().minimized == Some(true)) {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
         if self.is_asking {
             self.leave();
         }
@@ -282,10 +286,13 @@ impl App {
         }
     }
 
+    pub(crate) fn think(&mut self, ctx: &Context) {
+        self.follow(ctx);
+        self.heed_close(ctx);
+    }
+
     pub(crate) fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.follow(&ctx);
-        self.heed_close(&ctx);
         self.take_dropped(&ctx);
         let all = ctx.content_rect();
         ui.set_clip_rect(all);
@@ -850,6 +857,10 @@ fn within<R>(ui: &mut Ui, name: &str, rect: Rect, show: impl FnOnce(&mut Ui) -> 
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.think(ctx);
+    }
+
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
