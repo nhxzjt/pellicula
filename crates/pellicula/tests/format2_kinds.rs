@@ -370,14 +370,25 @@ fn a_blank_end_before_the_header_copy_does_not_stop_the_seeking_reader() {
     assert_eq!(names_start, names_both, "a blank end changed what comes back: {}", both.err);
 }
 
+fn is_a_launcher(program: &Path) -> bool {
+    cfg!(windows) && fs::metadata(program).unwrap().len() < 1024 * 1024
+}
+
 /// A copy of FFmpeg under a name whose `ffprobe` does not exist: the length and frame rate of a
 /// video cannot be asked, so the program cannot jump about in it.
 fn ffmpeg_without_ffprobe(dir: &Path) -> std::path::PathBuf {
     let exe = std::env::var_os("PATH")
         .into_iter()
         .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .flat_map(|d| [d.join("ffmpeg.exe"), d.join("ffmpeg")])
-        .find(|p| p.is_file())
+        .flat_map(|d| {
+            let unpacked = fs::read_dir(d.join("../lib/ffmpeg/tools")).into_iter().flatten();
+            let behind_a_launcher = unpacked.flatten().map(|e| e.path().join("bin/ffmpeg.exe"));
+            [d.join("ffmpeg.exe"), d.join("ffmpeg")]
+                .into_iter()
+                .chain(behind_a_launcher)
+                .collect::<Vec<_>>()
+        })
+        .find(|p| p.is_file() && !is_a_launcher(p))
         .unwrap();
     let copy = dir.join(if cfg!(windows) { "ffmpeg-nojump.exe" } else { "ffmpeg-nojump" });
     fs::copy(exe, &copy).unwrap();
