@@ -41,6 +41,17 @@ const SPOKEN: [Role; 12] = [
     Role::ProgressIndicator,
 ];
 
+const CONTROLS: [Role; 8] = [
+    Role::Button,
+    Role::CheckBox,
+    Role::RadioButton,
+    Role::Tab,
+    Role::TextInput,
+    Role::PasswordInput,
+    Role::SpinButton,
+    Role::Slider,
+];
+
 type Setup = fn(&mut App);
 
 fn all_tools() -> Tools {
@@ -513,6 +524,39 @@ fn the_language_and_the_motion_are_switched_in_the_window() {
     assert!(harness.state().is_still);
 }
 
+#[test]
+fn every_control_is_reached_with_the_tab_key() {
+    for (state, setup) in STATES {
+        if state.contains("5,000") {
+            continue;
+        }
+        let mut harness = window(vec2(1040.0, 700.0), 1.0, Lang::En, setup);
+        let names = |harness: &Harness<'_, App>, only_focused: bool| {
+            let mut names = Vec::new();
+            for node in harness.root().children_recursive() {
+                let is_control = CONTROLS.contains(&node.accesskit_node().role());
+                let access = node.accesskit_node();
+                let is_strip = access.role() == Role::Slider && access.description().is_none();
+                if is_control && !access.is_disabled() && !is_strip {
+                    if !only_focused || node.is_focused() {
+                        names.push(access.label().unwrap_or_default());
+                    }
+                }
+            }
+            names
+        };
+        let mut waiting = names(&harness, false);
+        for _ in 0..waiting.len() + 3 {
+            harness.key_press(Key::Tab);
+            harness.run_steps(2);
+            for reached in names(&harness, true) {
+                waiting.retain(|name| *name != reached);
+            }
+        }
+        assert_eq!(waiting, [""; 0], "{state}");
+    }
+}
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -567,12 +611,21 @@ fn press(harness: &mut Harness<'_, App>, label: &str) {
 }
 
 #[test]
-fn files_go_into_a_video_and_come_back_through_the_window() {
+fn single_files_come_back_through_the_window_from_a_video_made_for_it() {
+    go_through_the_window(2);
+}
+
+#[test]
+fn single_files_come_back_through_the_window_from_any_other_video_too() {
+    go_through_the_window(1);
+}
+
+fn go_through_the_window(format: u8) {
     if !has_ffmpeg() {
         return;
     }
     pellicula::sandbox::set_mode(pellicula::sandbox::Mode::Off);
-    let dir = Scratch::new("window");
+    let dir = Scratch::new(&format!("window-{format}"));
     let album = dir.0.join("album");
     fs::create_dir_all(album.join("sub")).unwrap();
     let bytes: Vec<u8> =
@@ -588,17 +641,23 @@ fn files_go_into_a_video_and_come_back_through_the_window() {
     wait(&mut harness, "counting", |app| app.make.known.is_some());
     write_in(&mut harness, "Password", "pw");
     write_in(&mut harness, "Password again", "pw");
-    press(&mut harness, "Single files can be taken out later");
+    if format == 2 {
+        press(&mut harness, "Single files can be taken out later");
+    }
     press(&mut harness, "Make the video");
     wait(&mut harness, "making", |app| app.job.is_none());
     says(&harness, "The video is ready");
     let done = harness.state().done.as_ref().unwrap();
-    assert!(done.cells.is_some() && done.film.seconds() > 30.0);
+    assert!(done.cells.is_some() && done.film.seconds() > 1.0);
     assert_eq!(harness.state().make.lock.password, "");
 
     press(&mut harness, "Get files back");
     wait(&mut harness, "looking", |app| app.videos.peek.is_some());
-    assert_eq!(harness.state().videos.peek.as_ref().unwrap().format, Some(2));
+    assert_eq!(harness.state().videos.peek.as_ref().unwrap().format, Some(format));
+    let unnamed = dir.0.join("album.mp4.partial");
+    fs::copy(&harness.state().videos.paths[0], &unnamed).unwrap();
+    let peek = crate::jobs::look(&crate::app::find_tools(), &[unnamed], &Meter::with_window());
+    assert_eq!(peek.format, Some(format), "{:?}", peek.trouble);
     write_in(&mut harness, "Password", "pw");
     press(&mut harness, "Show the files");
     wait(&mut harness, "listing", |app| app.job.is_none());
@@ -610,6 +669,8 @@ fn files_go_into_a_video_and_come_back_through_the_window() {
     assert_ne!(back, album);
     let two = [back.join("sub/two.txt"), back.join("album/sub/two.txt")];
     assert!(two.iter().any(|path| fs::read(path).is_ok_and(|b| b == b"two")));
+    let one = [back.join("one.bin"), back.join("album/one.bin")];
+    assert!(!one.iter().any(|path| path.exists()));
 
     press(&mut harness, "Check a video");
     harness.state_mut().done = None;

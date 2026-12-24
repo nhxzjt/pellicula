@@ -376,7 +376,11 @@ impl App {
             Task::Back | Task::Check => {
                 match self.videos.peek.as_ref().and_then(|p| p.cells.as_ref()) {
                     Some(cells) => {
-                        let seen = texts::seen_frame(lang, cells.number, false);
+                        let seen = if self.task == Task::Back && self.back.list.is_some() {
+                            texts::seen_last(lang, cells.number)
+                        } else {
+                            t.first_frame.to_owned()
+                        };
                         (Picture::Frame(cells), vec![seen], None)
                     }
                     None => (Picture::Snail, Vec::new(), Some(t.drop_videos)),

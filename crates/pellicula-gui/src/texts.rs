@@ -38,6 +38,7 @@ words! {
     one_only: "Drop one file or one folder.", "Chỉ thả một file hoặc một thư mục.";
     drop_keys: "A public key appears here as a QR code", "Khóa công khai hiện ở đây dưới dạng mã QR";
     frame: "The frame", "Khung hình";
+    first_frame: "A frame from the start of this video.", "Một khung hình ở đầu video này.";
     snail: "The snail of Pellicula, drawn in squares", "Con ốc sên của Pellicula, vẽ bằng ô vuông";
     tagline: "Files go in, a video comes out. It can be compressed again and still give every file back.", "File vào, video ra. Video bị nén lại vẫn trả đủ mọi file.";
     film: "The strip of film", "Dải phim";
