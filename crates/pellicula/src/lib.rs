@@ -13,6 +13,8 @@ pub mod doctor;
 mod f2;
 mod fetch;
 mod ffmpeg;
+pub mod film;
+pub mod forecast;
 #[cfg(windows)]
 mod keeper;
 pub mod keys;
@@ -24,6 +26,7 @@ pub mod ops;
 mod padding;
 mod pipe;
 mod probe;
+pub mod reason;
 pub mod sandbox;
 mod source;
 mod vols;

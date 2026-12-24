@@ -14,6 +14,8 @@ use std::thread::{self, JoinHandle};
 use anyhow::{Context, Result, bail};
 use pellicula_codec::FRAME_LEN;
 
+use crate::film::Start;
+use crate::meter::Meter;
 use crate::sandbox::{self, Grant};
 
 const SIZE: &str = "1920x1080";
@@ -169,6 +171,9 @@ pub(crate) struct VideoReader {
     stdout: BufReader<ChildStdout>,
     /// What FFmpeg wrote to its error stream, shown only if it fails.
     complaints: Option<JoinHandle<String>>,
+    input: PathBuf,
+    start: Start,
+    frames: u64,
     _hold: sandbox::Hold,
 }
 
@@ -177,21 +182,28 @@ const COMPLAINT_LIMIT: u64 = 4096;
 
 impl VideoReader {
     pub(crate) fn open(program: &OsStr, input: &Path) -> Result<Self> {
-        Self::open_from(program, input, &[])
+        Self::open_from(program, input, &[], Start::At(0.0))
     }
 
     /// Only the last `seconds` of the video, found without reading the rest.
     pub(crate) fn open_tail(program: &OsStr, input: &Path, seconds: f64) -> Result<Self> {
-        Self::open_from(program, input, &["-sseof", &format!("-{seconds:.3}")])
+        let place = ["-sseof", &format!("-{seconds:.3}")];
+        Self::open_from(program, input, &place, Start::BeforeEnd(seconds))
     }
 
     /// The video from `start` seconds on, found without reading what comes before
     /// (FFmpeg decodes from the key frame before it).
     pub(crate) fn open_at(program: &OsStr, input: &Path, start: f64) -> Result<Self> {
-        Self::open_from(program, input, &["-ss", &format!("{:.3}", start.max(0.0))])
+        let start = start.max(0.0);
+        Self::open_from(program, input, &["-ss", &format!("{start:.3}")], Start::At(start))
     }
 
-    fn open_from(program: &OsStr, input: &Path, before_input: &[&str]) -> Result<Self> {
+    fn open_from(
+        program: &OsStr,
+        input: &Path,
+        before_input: &[&str],
+        start: Start,
+    ) -> Result<Self> {
         let (mut cmd, hold) = base(program, &Grant::Read(input))?;
         cmd.args(["-nostdin", "-protocol_whitelist", "file,pipe"])
             .args(before_input)
@@ -219,6 +231,9 @@ impl VideoReader {
             child,
             stdout: BufReader::with_capacity(FRAME_LEN, stdout),
             complaints: Some(complaints),
+            input: input.to_owned(),
+            start,
+            frames: 0,
             _hold: hold,
         })
     }
@@ -236,8 +251,17 @@ impl VideoReader {
         }
         match filled {
             0 => Ok(false),
-            n if n == luma.len() => Ok(true),
+            n if n == luma.len() => {
+                self.frames += 1;
+                Ok(true)
+            }
             _ => bail!("FFmpeg ended in the middle of a frame"),
+        }
+    }
+
+    pub(crate) fn show_on(&self, meter: &Meter, luma: &[u8]) {
+        if let Some(window) = meter.window() {
+            window.saw(&self.input, self.start, self.frames.saturating_sub(1), luma);
         }
     }
 

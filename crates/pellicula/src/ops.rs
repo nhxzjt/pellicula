@@ -21,6 +21,7 @@ use crate::ffmpeg::VideoWriter;
 use crate::meter::{Cancelled, Meter, is_cancelled};
 use crate::padding::{Counting, Unpadded};
 use crate::pipe;
+use crate::reason::Reason;
 use crate::source::VideoSource;
 
 /// Ready-made settings. Faster ones need the host to keep a higher bitrate.
@@ -181,12 +182,12 @@ pub fn encode(
     if done.is_err() {
         volumes.discard();
     }
-    let (frames, summary) = done?;
+    let (frames, leading, summary) = done?;
     Ok(Encoded {
         files: summary.files,
         bytes: summary.bytes,
         frames,
-        seconds: frames * u64::from(job.hold) / u64::from(job.fps),
+        seconds: (frames * u64::from(job.hold) + leading) / u64::from(job.fps),
         videos: volumes.made.into_iter().map(|(_, place)| place).collect(),
         skipped: summary.skipped,
     })
@@ -199,7 +200,7 @@ fn draw(
     encryptor: age::Encryptor,
     params: EncodeParams,
     meter: &Meter,
-) -> Result<(u64, Summary)> {
+) -> Result<(u64, u64, Summary)> {
     let (sealed_out, sealed_in) = pipe::pipe();
     let input = job.input.as_path();
 
@@ -231,13 +232,14 @@ fn draw(
                         Some(writer) => writer,
                         None => video.insert(VideoWriter::create(
                             ffmpeg,
-                            &volumes.start()?,
+                            &volumes.start_on(meter)?,
                             job.crf,
                             job.fps,
                             None,
                         )?),
                     };
                     writer.write(&luma)?;
+                    show(meter, &luma, job.fps);
                     in_volume += 1;
                 }
                 frames += 1;
@@ -251,7 +253,7 @@ fn draw(
 
     // Each side sees the other's failure as a broken pipe; report the cause.
     match (drawn, sealed) {
-        (Ok(frames), Ok(summary)) => Ok((frames, summary)),
+        (Ok(frames), Ok(summary)) => Ok((frames, 0, summary)),
         (Err(drawing), Ok(_)) => Err(drawing),
         (Err(drawing), Err(_)) if !has_io_kind(&drawing, pipe::ABORTED) => Err(drawing),
         (_, Err(sealing)) => Err(sealing.context("cannot pack the input")),
@@ -277,7 +279,7 @@ fn draw2(
     encryptor: age::Encryptor,
     stream_id: [u8; 8],
     meter: &Meter,
-) -> Result<(u64, Summary)> {
+) -> Result<(u64, u64, Summary)> {
     ensure!(
         matches!(job.depth, 0 | 1 | 7 | 11 | 13),
         "the depth of format 2 must be 1, 7, 11 or 13"
@@ -307,7 +309,7 @@ fn draw2(
             sealed.finish()?.close();
             Ok(())
         });
-        let drawn = (|| -> Result<u64> {
+        let drawn = (|| -> Result<(u64, u64)> {
             let mut encoder = Encoder2::new(sealed_in, params).map_err(|e| anyhow!("{e}"))?;
             if let Some(limit) = job.volume_frames.filter(|&frames| frames > 0) {
                 encoder = encoder.with_volume_frames(limit / u64::from(job.hold));
@@ -315,7 +317,7 @@ fn draw2(
             let leader = if job.leader { crate::cards::leader(job.fps)? } else { Vec::new() };
             let mut video: Option<VideoWriter> = None;
             let mut volume = 0u16;
-            let mut frames = 0u64;
+            let (mut frames, mut leading) = (0u64, 0u64);
             while let Some((number, luma)) =
                 encoder.next_frame_in_volume().map_err(|e| anyhow!("{e}"))?
             {
@@ -329,7 +331,7 @@ fn draw2(
                     if video.is_none() {
                         let mut writer = VideoWriter::create(
                             ffmpeg,
-                            &volumes.start()?,
+                            &volumes.start_on(meter)?,
                             job.crf,
                             job.fps,
                             Some(keyframe_interval(job.hold)),
@@ -337,28 +339,58 @@ fn draw2(
                         // every volume begins with what a person needs to understand it
                         for (luma, shown) in &leader {
                             for _ in 0..*shown {
+                                meter.check()?;
                                 writer.write(luma)?;
+                                show(meter, luma, job.fps);
+                                leading += 1;
                             }
                         }
                         video = Some(writer);
                     }
                     let writer = video.as_mut().context("nothing to encode")?;
                     writer.write(&luma)?;
+                    show(meter, &luma, job.fps);
                 }
                 frames += 1;
             }
             video.context("nothing to encode")?.finish()?;
-            Ok(frames)
+            Ok((frames, leading))
         })();
         let sealed = sealing.join().unwrap_or_else(|_| Err(anyhow!("the packing thread died")));
         (drawn, sealed)
     });
     match (drawn, sealed) {
-        (Ok(frames), Ok(())) => Ok((frames, summary)),
+        (Ok((frames, leading)), Ok(())) => Ok((frames, leading, summary)),
         (Err(drawing), Ok(())) => Err(drawing),
         (Err(drawing), Err(_)) if !has_io_kind(&drawing, pipe::ABORTED) => Err(drawing),
         (_, Err(sealing)) => Err(sealing.context("cannot pack the input")),
     }
+}
+
+fn show(meter: &Meter, luma: &[u8], fps: u8) {
+    if let Some(window) = meter.window() {
+        window.wrote(luma, fps);
+    }
+}
+
+fn lay_out(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) {
+    if let Some(window) = meter.window() {
+        let number = |i: usize| (inputs.len() > 1).then(|| u32::try_from(i + 1).unwrap_or(0));
+        let volumes: Vec<_> =
+            inputs.iter().enumerate().map(|(i, p)| (number(i), Some(p.clone()))).collect();
+        window.lay_out(ffmpeg, &volumes);
+    }
+}
+
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub fn look(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Option<u8>> {
+    ensure!(!inputs.is_empty(), "no video given");
+    lay_out(ffmpeg, inputs, meter);
+    let format = crate::f2::detect_any(ffmpeg, inputs, meter)?;
+    if format == Some(2) {
+        crate::vols::Set::open(ffmpeg, inputs, meter)?;
+    }
+    Ok(format)
 }
 
 struct Metered<'a, W> {
@@ -419,6 +451,15 @@ impl Volumes {
         let partial = partial_of(&place)?;
         remove(&partial);
         self.made.push((partial.clone(), place));
+        Ok(partial)
+    }
+
+    fn start_on(&mut self, meter: &Meter) -> Result<PathBuf> {
+        let partial = self.start()?;
+        if let Some((window, (_, place))) = meter.window().zip(self.made.last()) {
+            let number = self.limit.and_then(|_| u32::try_from(self.made.len()).ok());
+            window.begin(number, place);
+        }
         Ok(partial)
     }
 
@@ -561,6 +602,7 @@ pub fn decode(
     meter: &Meter,
 ) -> Result<Recovered> {
     ensure!(!output.exists(), "{} already exists", output.display());
+    lay_out(ffmpeg, inputs, meter);
     if !inputs.is_empty() {
         match crate::f2::detect_any(ffmpeg, inputs, meter)? {
             Some(1) | None => {}
@@ -611,6 +653,7 @@ pub fn decode_only(
 ) -> Result<Recovered> {
     ensure!(!output.exists(), "{} already exists", output.display());
     ensure!(!inputs.is_empty(), "no video given");
+    lay_out(ffmpeg, inputs, meter);
     match crate::f2::detect_any(ffmpeg, inputs, meter)? {
         Some(2) => {
             crate::f2::decode_only(ffmpeg, inputs, output, only, identities, max_bytes, meter)
@@ -644,8 +687,9 @@ pub fn list(
     inputs: &[PathBuf],
     identities: &[Box<dyn age::Identity>],
     meter: &Meter,
-    visit: impl FnMut(&str, Option<u64>),
+    mut visit: impl FnMut(&str, Option<u64>),
 ) -> Result<Recovered> {
+    lay_out(ffmpeg, inputs, meter);
     if !inputs.is_empty() {
         match crate::f2::detect_any(ffmpeg, inputs, meter)? {
             Some(1) | None => {}
@@ -655,7 +699,17 @@ pub fn list(
     }
     let mut source = VideoSource::open(ffmpeg, inputs, meter)?;
     let mut unpacked = Unpadded::new(open_stream(&mut source, identities)?);
-    let summary = pellicula_archive::list(&mut unpacked, visit).map_err(explain)?;
+    let lies_here = |path: &str, is_file| {
+        if let Some(window) = meter.window() {
+            window.lies_here(path, is_file);
+        }
+    };
+    let summary = pellicula_archive::list(&mut unpacked, |path, size| {
+        lies_here(path, size.is_some());
+        visit(path, size);
+    })
+    .map_err(explain)?;
+    lies_here("", false);
     drop(unpacked);
     let stats = source.finish()?;
     Ok(Recovered {
@@ -715,6 +769,10 @@ pub struct LossReport {
     pub text: String,
     /// Data frames that cannot be rebuilt: the video does not decode completely.
     pub beyond_repair: u64,
+    #[allow(missing_docs)]
+    pub files: Vec<String>,
+    #[allow(missing_docs)]
+    pub names_unread: Option<Reason>,
 }
 
 /// As [`verify`], and a map of the lost frames as times in the video; with a key, the
@@ -730,6 +788,7 @@ pub fn verify_map(
     meter: &Meter,
 ) -> Result<(Health, LossReport)> {
     ensure!(!inputs.is_empty(), "no video given");
+    lay_out(ffmpeg, inputs, meter);
     match crate::f2::detect_any(ffmpeg, inputs, meter)? {
         Some(2) => crate::f2::verify_map(ffmpeg, inputs, identities, meter),
         Some(1) | None => bail!("--map works on videos in format 2"),
@@ -743,6 +802,7 @@ pub fn verify_map(
 ///
 /// When the stream cannot be recovered, or the meter is cancelled.
 pub fn verify(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Health> {
+    lay_out(ffmpeg, inputs, meter);
     if !inputs.is_empty() {
         match crate::f2::detect_any(ffmpeg, inputs, meter)? {
             Some(1) | None => {}
@@ -764,7 +824,20 @@ pub fn verify(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Healt
 /// When `output` exists, the address is refused or yt-dlp fails.
 pub fn fetch(ffmpeg: &OsStr, yt_dlp: &OsStr, url: &str, output: &Path, height: u16) -> Result<()> {
     ensure!(!output.exists(), "{} already exists", output.display());
-    crate::fetch::fetch(ffmpeg, yt_dlp, url, output, height)
+    crate::fetch::fetch(ffmpeg, yt_dlp, url, output, height, &Meter::new())
+}
+
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub fn fetch_watched(
+    ffmpeg: &OsStr,
+    yt_dlp: &OsStr,
+    url: &str,
+    output: &Path,
+    height: u16,
+    meter: &Meter,
+) -> Result<()> {
+    ensure!(!output.exists(), "{} already exists", output.display());
+    crate::fetch::fetch(ffmpeg, yt_dlp, url, output, height, meter)
 }
 
 /// Mark failures that come from the stored stream, not from this machine.

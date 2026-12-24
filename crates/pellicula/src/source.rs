@@ -6,7 +6,7 @@ use std::io::{self, Read};
 use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
-use pellicula_codec::{DecodeStats, FRAME_LEN, StreamDecoder};
+use pellicula_codec::{DecodeStats, FRAME_LEN, Gap, StreamDecoder};
 
 use crate::ffmpeg::VideoReader;
 use crate::meter::Meter;
@@ -25,6 +25,9 @@ pub(crate) struct VideoSource<'m> {
     ready: Vec<u8>,
     at: usize,
     stats: Option<DecodeStats>,
+    starts: Vec<(u64, PathBuf)>,
+    read: u64,
+    held: (u64, u64),
 }
 
 impl<'m> VideoSource<'m> {
@@ -51,6 +54,9 @@ impl<'m> VideoSource<'m> {
             ready: Vec::new(),
             at: 0,
             stats: None,
+            starts: vec![(0, first)],
+            read: 0,
+            held: (0, 0),
         })
     }
 
@@ -65,8 +71,15 @@ impl<'m> VideoSource<'m> {
             self.meter.check()?;
             if video.read(&mut self.frame).map_err(io::Error::other)? {
                 self.meter.add(1);
-                decoder.push_frame(&self.frame).map_err(io::Error::other)?;
+                self.read += 1;
+                video.show_on(self.meter, &self.frame);
+                let pushed = decoder.push_frame(&self.frame);
+                note_gaps(self.meter, &self.starts, &decoder.take_gaps());
+                pushed.map_err(io::Error::other)?;
                 std::mem::swap(&mut self.ready, decoder.get_mut());
+                if !self.ready.is_empty() {
+                    self.held = (self.held.1, self.read);
+                }
                 return Ok(true);
             }
             // Ask FFmpeg first: if it failed, a stream that looks incomplete
@@ -77,12 +90,17 @@ impl<'m> VideoSource<'m> {
             if let Some(next) = self.rest.pop_front() {
                 self.video =
                     Some(VideoReader::open(&self.ffmpeg, &next).map_err(io::Error::other)?);
+                self.starts.push((self.read, next));
                 continue;
             }
             // End of the last video: the stream must be complete.
-            if let Some(decoder) = self.decoder.take() {
+            if let Some(mut decoder) = self.decoder.take() {
+                let closed = decoder.close();
+                note_gaps(self.meter, &self.starts, &decoder.take_gaps());
+                closed.map_err(io::Error::other)?;
                 let (rest, stats) = decoder.finish().map_err(io::Error::other)?;
                 self.ready = rest;
+                self.held = (self.held.1, self.read);
                 self.stats = Some(stats);
             }
             return Ok(true);
@@ -97,6 +115,29 @@ impl<'m> VideoSource<'m> {
     }
 }
 
+const DATA_SHARE: (u64, u64) = (7, 8);
+
+fn note_place(source: &VideoSource<'_>) {
+    let Some(window) = source.meter.window() else { return };
+    let (Ok(at), Ok(all)) = (u64::try_from(source.at), u64::try_from(source.ready.len())) else {
+        return;
+    };
+    let (from, to) = source.held;
+    let frame = from + (to - from) * at * DATA_SHARE.0 / (all.max(1) * DATA_SHARE.1);
+    if let Some((start, path)) = source.starts.iter().rfind(|(start, _)| *start <= frame) {
+        window.stand(path, frame - start);
+    }
+}
+
+fn note_gaps(meter: &Meter, starts: &[(u64, PathBuf)], gaps: &[Gap]) {
+    let Some(window) = meter.window() else { return };
+    for gap in gaps {
+        if let Some((start, path)) = starts.iter().rfind(|(start, _)| *start <= gap.at) {
+            window.hurt_at(path, gap.at - start, gap.missing, gap.is_lost);
+        }
+    }
+}
+
 impl Read for VideoSource<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         while self.at == self.ready.len() {
@@ -108,6 +149,7 @@ impl Read for VideoSource<'_> {
         let n = rest.len().min(buf.len());
         buf[..n].copy_from_slice(&rest[..n]);
         self.at += n;
+        note_place(self);
         Ok(n)
     }
 }

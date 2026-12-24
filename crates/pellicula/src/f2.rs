@@ -16,16 +16,18 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use pellicula_archive::container2::{self, Entry, Index};
 use pellicula_codec::{
-    Anchor, COPY_PARITY, DecodeStats, FRAME_LEN, Layout, Reader2, Salvage2, SeekSource, StreamInfo,
-    VideoAt, VideoSource as FrameSource, frame_version, probe_tail,
+    Anchor, COPY_PARITY, DecodeStats, FRAME_LEN, Layout, LossMap, Plan2, Reader2, Salvage2,
+    SeekSource, StreamInfo, VideoAt, VideoSource as FrameSource, frame_version, probe_tail,
 };
 
 use crate::ffmpeg::VideoReader;
+use crate::film::Damage;
 use crate::meter::Meter;
 use crate::ops::{
     Damaged, Health, LossReport, Recovered, explain, into_place, open_stream, open_stream_seekable,
 };
 use crate::probe;
+use crate::reason::reason;
 use crate::vols::{Frames, Multi, Part, Set, label};
 
 /// How many video frames to look at before giving up on finding a header.
@@ -39,6 +41,7 @@ fn version_after_cards(ffmpeg: &OsStr, input: &Path, meter: &Meter) -> Option<u8
         if !video.read(&mut luma).ok()? {
             break;
         }
+        video.show_on(meter, &luma);
         if let Some(version) = frame_version(&luma) {
             meter.add(8 + read);
             return (version == 2).then_some(2);
@@ -56,6 +59,7 @@ pub(crate) fn detect(ffmpeg: &OsStr, input: &Path, meter: &Meter) -> Result<Opti
         if !video.read(&mut luma)? {
             break;
         }
+        video.show_on(meter, &luma);
         if read == 8 && frame_version(&luma).is_none() {
             // still pictures so far: the cards of the leader, which end after CARDS_END seconds
             if let Some(version) = version_after_cards(ffmpeg, input, meter) {
@@ -277,6 +281,9 @@ fn seek_reader<'m>(
                 seq: guess.0.unwrap_or(first.seq).max(first.seq),
             }
         };
+        if let Some(window) = meter.window() {
+            window.anchor(path, first, last);
+        }
         let video = At { ffmpeg: ffmpeg.to_owned(), input: path.to_owned(), meter };
         Ok(SeekSource::new(video, info.clone(), first, last, fps, duration))
     };
@@ -437,6 +444,9 @@ impl Seen {
             if let Some(slot) = usize::try_from(seq).ok().filter(|&i| i < size) {
                 good[slot] = body.is_some_and(|b| b.len() == payload);
                 at[slot] = when;
+                if let Some(window) = meter.window().filter(|_| !good[slot]) {
+                    window.hurt_here();
+                }
             }
         }
         let fps = probe::timing(ffmpeg, &set.first().path).map_or(30.0, |(_, fps)| fps);
@@ -549,6 +559,9 @@ fn name_damaged(
 ) -> Vec<Damaged> {
     let seen = if lost.is_empty() { None } else { Seen::scan(ffmpeg, set, info, meter).ok() };
     let plan = info.plan();
+    if let Some((seen, plan)) = seen.as_ref().zip(plan.as_ref()) {
+        losses(info, plan, seen).settle(meter, seen);
+    }
     lost.into_iter()
         .map(|(path, size, frame)| {
             let at = seen.as_ref().zip(plan.as_ref()).and_then(|(seen, plan)| {
@@ -558,6 +571,93 @@ fn name_damaged(
             Damaged { path, size, at }
         })
         .collect()
+}
+
+struct Losses {
+    map: LossMap,
+    runs: Vec<(u64, u64)>,
+    beyond: std::collections::HashSet<u64>,
+}
+
+fn losses(info: &StreamInfo, plan: &Plan2, seen: &Seen) -> Losses {
+    let copy_data = info
+        .copy
+        .len()
+        .checked_sub(usize::from(COPY_PARITY))
+        .filter(|&kh| info.copy.iter().filter(|f| f.is_some()).count() >= kh);
+    let copy_covers = copy_data.map_or(0, |kh| u64::try_from(kh).unwrap_or(0));
+    let map = pellicula_codec::loss_map(
+        plan,
+        |seq| usize::try_from(seq).ok().and_then(|i| seen.good.get(i)).copied().unwrap_or(false),
+        copy_covers,
+    );
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for &seq in &map.lost {
+        match runs.last_mut() {
+            Some(run) if run.1 + 1 == seq => run.1 = seq,
+            _ => runs.push((seq, seq)),
+        }
+    }
+    let beyond = map
+        .unrecoverable
+        .iter()
+        .filter_map(|&n| plan.locate_data(n).map(|(_, _, _, seq)| seq))
+        .collect();
+    Losses { map, runs, beyond }
+}
+
+impl Losses {
+    fn hard(&self, (first, last): (u64, u64)) -> u64 {
+        u64::try_from((first..=last).filter(|s| self.beyond.contains(s)).count()).unwrap_or(0)
+    }
+
+    fn settle(&self, meter: &Meter, seen: &Seen) {
+        let Some(window) = meter.window() else { return };
+        let found: Vec<(Option<u32>, Damage)> = self
+            .runs
+            .iter()
+            .filter_map(|&run| {
+                let Spot::In(volume, from) = seen.spot(run.0) else { return None };
+                let to = seen.seconds(run.1) + f64::from(seen.hold) / seen.fps;
+                let lost = self.hard(run);
+                let rebuilt = run.1 - run.0 + 1 - lost;
+                Some((volume.map(label), Damage { from, to: to.max(from), rebuilt, lost }))
+            })
+            .collect();
+        window.settle(&found);
+    }
+}
+
+fn lay_files(meter: &Meter, info: &StreamInfo, entries: &[Entry]) {
+    let Some((window, plan)) = meter.window().zip(info.plan()) else { return };
+    let payload = u64::try_from(info.layout.payload_len()).unwrap_or(1).max(1);
+    let last = plan.data_frames().saturating_sub(1);
+    let seq = |plain: u64| {
+        let frame = (plain / CHUNK * CHUNK_CIPHER + plain % CHUNK) / payload;
+        plan.locate_data(frame.min(last)).map_or(0, |(_, _, _, seq)| seq)
+    };
+    let files = entries.iter().filter(|e| !e.dir);
+    window
+        .lay_files(files.map(|e| (e.path.clone(), seq(e.offset), seq(e.end().saturating_sub(1)))));
+}
+
+struct Telling<'m, S> {
+    inner: S,
+    meter: &'m Meter,
+}
+
+impl<S: pellicula_codec::BodySource> pellicula_codec::BodySource for Telling<'_, S> {
+    fn payload(&mut self, seq: u64) -> io::Result<Option<Vec<u8>>> {
+        let found = self.inner.payload(seq)?;
+        if let Some(window) = self.meter.window().filter(|_| found.is_none()) {
+            window.hurt_here();
+        }
+        Ok(found)
+    }
+
+    fn sequential(&self) -> bool {
+        self.inner.sequential()
+    }
 }
 
 /// What `extract_each` gave back.
@@ -919,8 +1019,10 @@ pub(crate) fn decode(
         },
     };
     let mut unpacked = None;
+    meter.expect_all_frames();
     let linear = into_place(output, |partial| {
-        let reader = Reader2::new(info.clone(), source(ffmpeg, set, &info, Some(meter))?)?;
+        let frames = Telling { inner: source(ffmpeg, set, &info, Some(meter))?, meter };
+        let reader = Reader2::new(info.clone(), frames)?;
         let mut stream = open_stream(reader, identities)?;
         let summary = container2::unpack(
             &mut stream,
@@ -938,6 +1040,7 @@ pub(crate) fn decode(
         if lost_frame(&e).is_none() {
             return Err(e);
         }
+        meter.expect_nothing();
         return match recover_whole(ffmpeg, set, output, &[], identities, max_bytes, meter) {
             Err(e) if e.downcast_ref::<SeekFailed>().is_some() => {
                 recover_stored(ffmpeg, set, output, &[], identities, max_bytes, meter, &e)
@@ -975,6 +1078,7 @@ pub(crate) fn list(
     }
     match table {
         Ok((info, _, _, entries)) => {
+            lay_files(meter, &info, &entries);
             let (mut files, mut bytes) = (0u64, 0u64);
             for e in &entries {
                 visit(&e.path, (!e.dir).then_some(e.size));
@@ -1080,7 +1184,9 @@ pub(crate) fn decode_only(
 pub(crate) fn verify(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Health> {
     let set = &Set::open(ffmpeg, inputs, meter)?;
     let (info, _) = probe(ffmpeg, set, meter)?;
-    let mut reader = Reader2::new(info.clone(), source(ffmpeg, set, &info, Some(meter))?)?;
+    meter.expect_all_frames();
+    let frames = Telling { inner: source(ffmpeg, set, &info, Some(meter))?, meter };
+    let mut reader = Reader2::new(info.clone(), frames)?;
     let bytes =
         io::copy(&mut reader, &mut io::sink()).context("a data frame is lost beyond repair")?;
     let stats = DecodeStats { video_frames: meter.done(), ..stats_of(&info, &reader) };
@@ -1227,19 +1333,11 @@ pub(crate) fn verify_map(
     let (info, _) = probe(ffmpeg, set, meter)?;
     let plan = info.plan().context("impossible group shape")?;
     let payload = info.layout.payload_len();
+    meter.expect_all_frames();
     let seen = Seen::scan(ffmpeg, set, &info, meter)?;
-    let good = &seen.good;
-    let copy_data = info
-        .copy
-        .len()
-        .checked_sub(usize::from(COPY_PARITY))
-        .filter(|&kh| info.copy.iter().filter(|f| f.is_some()).count() >= kh);
-    let copy_covers = copy_data.map_or(0, |kh| u64::try_from(kh).unwrap_or(0));
-    let map = pellicula_codec::loss_map(
-        &plan,
-        |seq| usize::try_from(seq).ok().and_then(|i| good.get(i)).copied().unwrap_or(false),
-        copy_covers,
-    );
+    let losses = losses(&info, &plan, &seen);
+    losses.settle(meter, &seen);
+    let (map, runs) = (&losses.map, &losses.runs);
     let fps = seen.fps;
     let lost = u64::try_from(map.lost.len()).unwrap_or(u64::MAX);
     let beyond = u64::try_from(map.unrecoverable.len()).unwrap_or(u64::MAX);
@@ -1251,21 +1349,9 @@ pub(crate) fn verify_map(
         let _ =
             writeln!(text, "lost frames {lost} of {} body frames ({share:.2} %)", map.body_frames);
         let at_of = |seq: u64| seen.seconds(seq);
-        let mut runs: Vec<(u64, u64)> = Vec::new();
-        for &seq in &map.lost {
-            match runs.last_mut() {
-                Some(run) if run.1 + 1 == seq => run.1 = seq,
-                _ => runs.push((seq, seq)),
-            }
-        }
-        let gone: std::collections::HashSet<u64> = map
-            .unrecoverable
-            .iter()
-            .filter_map(|&n| plan.locate_data(n).map(|(_, _, _, seq)| seq))
-            .collect();
         for &(first, last) in runs.iter().take(40) {
             let count = last - first + 1;
-            let hard = (first..=last).filter(|s| gone.contains(s)).count();
+            let hard = losses.hard((first, last));
             let verdict = if hard == 0 {
                 "rebuilt from the other frames of their groups".to_owned()
             } else {
@@ -1303,10 +1389,19 @@ pub(crate) fn verify_map(
             );
         }
     }
+    let mut hit_files = Vec::new();
+    let mut names_unread = None;
+    if beyond == 0 && !identities.is_empty() && meter.window().is_some() {
+        match open_table(ffmpeg, set, identities, meter, true) {
+            Ok((_, _, _, entries)) => lay_files(meter, &info, &entries),
+            Err(failure) => names_unread = Some(reason(failure.error())),
+        }
+    }
     if beyond > 0 && !identities.is_empty() {
         use std::fmt::Write as _;
         let said = match open_table(ffmpeg, set, identities, meter, true) {
             Ok((_, _, _, entries)) => {
+                lay_files(meter, &info, &entries);
                 let start = seek_reader(ffmpeg, set, meter).ok().and_then(|(_, mut r)| {
                     let mut head =
                         vec![0u8; 4096usize.min(usize::try_from(info.stream_len).unwrap_or(4096))];
@@ -1322,12 +1417,14 @@ pub(crate) fn verify_map(
                             u64::try_from(payload).unwrap_or(1),
                             &map.unrecoverable,
                         );
-                        if hit.is_empty() {
+                        let said = if hit.is_empty() {
                             "files hit: none (the lost data lies in padding or the table)"
                                 .to_owned()
                         } else {
                             format!("files hit ({}):\n  {}", hit.len(), hit.join("\n  "))
-                        }
+                        };
+                        hit_files = hit;
+                        said
                     }
                     None => {
                         "files hit: not known (the start of the stream cannot be read)".to_owned()
@@ -1335,7 +1432,10 @@ pub(crate) fn verify_map(
                 }
             }
             Err(failure) => {
-                format!("files hit: not known (the table cannot be read: {})", failure.into_error())
+                let error = failure.into_error();
+                let said = format!("files hit: not known (the table cannot be read: {error})");
+                names_unread = Some(reason(&error));
+                said
             }
         };
         let _ = writeln!(text, "{said}");
@@ -1352,5 +1452,6 @@ pub(crate) fn verify_map(
         worst_group_missing: u32::try_from(map.worst_group_missing).unwrap_or(u32::MAX),
         ..DecodeStats::default()
     };
-    Ok((Health { bytes: info.stream_len, stats }, LossReport { text, beyond_repair: beyond }))
+    let report = LossReport { text, beyond_repair: beyond, files: hit_files, names_unread };
+    Ok((Health { bytes: info.stream_len, stats }, report))
 }

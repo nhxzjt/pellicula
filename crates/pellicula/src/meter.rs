@@ -3,7 +3,10 @@
 use std::error::Error;
 use std::fmt;
 use std::io;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crate::film::{Cells, Film, Window};
 
 /// Shared between a job and whoever shows its progress. The job advances it;
 /// anyone may cancel it, and the job stops at its next frame.
@@ -13,6 +16,7 @@ pub struct Meter {
     /// Zero while the total is unknown.
     total: AtomicU64,
     cancelled: AtomicBool,
+    window: Option<Window>,
 }
 
 impl Meter {
@@ -20,6 +24,40 @@ impl Meter {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn with_window() -> Self {
+        Self { window: Some(Window::open()), ..Self::default() }
+    }
+
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn cells(&self) -> Option<Arc<Cells>> {
+        self.window.as_ref().and_then(Window::newest)
+    }
+
+    #[allow(missing_docs)]
+    #[must_use]
+    pub fn film(&self) -> Film {
+        self.window.as_ref().map(Window::film).unwrap_or_default()
+    }
+
+    pub(crate) fn window(&self) -> Option<&Window> {
+        self.window.as_ref()
+    }
+
+    pub(crate) fn expect_all_frames(&self) {
+        if let Some(frames) = self.window().and_then(Window::frames) {
+            self.set_total(self.done().saturating_add(frames));
+        }
+    }
+
+    pub(crate) fn expect_nothing(&self) {
+        if self.window.is_some() {
+            self.set_total(0);
+        }
     }
 
     /// Ask the job to stop. It cleans up and fails with [`Cancelled`].

@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use age::secrecy::ExposeSecret;
@@ -198,6 +198,13 @@ impl Identity for AnyPassphrase {
     }
 }
 
+#[allow(missing_docs)]
+#[must_use]
+pub fn is_locked(path: &Path) -> bool {
+    let mut start = [0u8; LOCKED.len()];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)).is_ok() && start == *LOCKED
+}
+
 /// The keys in key files made by [`generate`]. A key file locked with a
 /// passphrase is refused; use [`read_identities_asking`] for those.
 ///
@@ -286,6 +293,14 @@ pub fn qr_svg(public: &str) -> Result<String> {
         .dark_color(svg::Color("#000000"))
         .light_color(svg::Color("#ffffff"))
         .build())
+}
+
+#[allow(missing_docs, clippy::missing_errors_doc)]
+pub fn qr_cells(public: &str) -> Result<(usize, Vec<bool>)> {
+    use qrcode::{Color, EcLevel, QrCode};
+    let code = QrCode::with_error_correction_level(public.trim().to_ascii_uppercase(), EcLevel::M)
+        .map_err(|error| anyhow::anyhow!("the public key does not fit in a QR code: {error}"))?;
+    Ok((code.width(), code.to_colors().into_iter().map(|c| c == Color::Dark).collect()))
 }
 
 /// Create a new key file, and next to it a `.pub` file holding the public

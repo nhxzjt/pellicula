@@ -83,6 +83,7 @@ impl Iterator for Frames<'_> {
                 Ok(true) => {
                     if let Some(meter) = self.meter {
                         meter.add(1);
+                        video.show_on(meter, &luma);
                     }
                     self.count += 1;
                     return Some(Ok(luma));
@@ -393,6 +394,9 @@ impl Set {
         }
         let set = Self { volumes, spares };
         let gone = set.missing();
+        if let Some(window) = meter.window() {
+            window.lay_out(ffmpeg, &set.layout(&gone));
+        }
         if !gone.is_empty() {
             let list = gone.iter().map(|n| label(*n).to_string()).collect::<Vec<_>>().join(", ");
             notes.push(format!(
@@ -407,6 +411,16 @@ impl Set {
             let _ = writeln!(err, "note: {note}");
         }
         Ok(set)
+    }
+
+    fn layout(&self, gone: &[u16]) -> Vec<(Option<u32>, Option<PathBuf>)> {
+        if self.is_one() && gone.is_empty() {
+            return vec![(None, Some(self.first().path.clone()))];
+        }
+        let there = self.volumes.iter().map(|v| (v.number, Some(v.path.clone())));
+        let mut all: Vec<_> = there.chain(gone.iter().map(|&n| (n, None))).collect();
+        all.sort_by_key(|(number, _)| *number);
+        all.into_iter().map(|(number, path)| (Some(label(number)), path)).collect()
     }
 
     /// A set of one video, as a single video is read.

@@ -5,15 +5,23 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, ExitStatus, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::meter::Meter;
 use crate::{ffmpeg, sandbox};
 
 const INSIDE: &str = "video.mp4";
+const TOLD: &str = "pellicula ";
+const PROGRESS: &str = "download:pellicula %(progress.downloaded_bytes)s \
+     %(progress.total_bytes)s %(progress.total_bytes_estimate)s";
+const LOOK_EVERY: Duration = Duration::from_millis(50);
+const TRIES_TO_CLEAR: u32 = 40;
 
 /// Arguments for one download: the video-only stream of the wanted height
 /// with the highest bitrate, or the closest below it, not AV1 if anything
@@ -82,7 +90,12 @@ impl Workroom {
 
 impl Drop for Workroom {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        for _ in 0..TRIES_TO_CLEAR {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                break;
+            }
+            thread::sleep(LOOK_EVERY);
+        }
     }
 }
 
@@ -99,6 +112,47 @@ fn deno_folder() -> Option<PathBuf> {
     })
 }
 
+fn attend(child: &mut Child, meter: &Meter) -> Result<(ExitStatus, String)> {
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    thread::scope(|scope| {
+        let said = scope.spawn(move || {
+            let mut said = String::new();
+            if let Some(err) = err {
+                let _ = err.take(64 * 1024).read_to_string(&mut said);
+            }
+            said
+        });
+        scope.spawn(move || {
+            for line in out.into_iter().flat_map(|out| BufReader::new(out).lines()) {
+                let Ok(line) = line else { break };
+                if let Some((done, total)) = progress(&line) {
+                    meter.set_total(total);
+                    meter.add(done.saturating_sub(meter.done()));
+                }
+            }
+        });
+        let status = loop {
+            if let Some(status) = child.try_wait().context("waiting for yt-dlp")? {
+                break status;
+            }
+            if let Err(stopped) = meter.check() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(stopped.into());
+            }
+            thread::sleep(LOOK_EVERY);
+        };
+        Ok((status, said.join().unwrap_or_default()))
+    })
+}
+
+fn progress(line: &str) -> Option<(u64, u64)> {
+    let mut parts = line.strip_prefix(TOLD)?.split_whitespace();
+    let done = parts.next()?.parse().ok()?;
+    let total = parts.find_map(|p| p.split('.').next()?.parse().ok())?;
+    Some((done, total))
+}
+
 /// Download the video at `url` to `output`. yt-dlp, and the Deno it starts,
 /// run confined where the system allows: network yes, files only in a
 /// folder made for this download.
@@ -108,9 +162,14 @@ pub(crate) fn fetch(
     url: &str,
     output: &Path,
     height: u16,
+    meter: &Meter,
 ) -> Result<()> {
     ensure!(output.file_name().is_some(), "the output has no file name");
-    let arguments = arguments(url, height)?;
+    let mut arguments = arguments(url, height)?;
+    if meter.window().is_some() {
+        let told = ["--newline", "--progress", "--progress-template", PROGRESS];
+        arguments.splice(0..0, told.iter().map(OsString::from));
+    }
     let room = Workroom::beside(output)?;
     let inside = room.0.join(INSIDE);
     let program = seen_from_anywhere(program)?;
@@ -132,17 +191,16 @@ pub(crate) fn fetch(
     if hidden {
         sandbox::quiet(&mut cmd).stdout(Stdio::null()).stderr(Stdio::piped());
     }
+    if meter.window().is_some() {
+        cmd.stdout(Stdio::piped());
+    }
     let mut child = cmd.spawn().with_context(|| {
         format!(
             "cannot run {}; install yt-dlp or pass --yt-dlp <path>",
             Path::new(&program).display()
         )
     })?;
-    let mut said = String::new();
-    if let Some(stderr) = child.stderr.take() {
-        let _ = stderr.take(64 * 1024).read_to_string(&mut said);
-    }
-    let status = child.wait().context("waiting for yt-dlp")?;
+    let (status, said) = attend(&mut child, meter)?;
     if !status.success() {
         let last = said.lines().rev().find(|l| l.starts_with("ERROR")).unwrap_or_default();
         bail!("yt-dlp failed ({status}) {last}");
@@ -160,6 +218,14 @@ pub(crate) fn fetch(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_progress_of_the_downloader_is_read_with_or_without_an_exact_size() {
+        assert_eq!(progress("pellicula 1024 4096 NA"), Some((1024, 4096)));
+        assert_eq!(progress("pellicula 1024 NA 4096.7"), Some((1024, 4096)));
+        assert_eq!(progress("pellicula 1024 NA NA"), None);
+        assert_eq!(progress("[download] 100%"), None);
+    }
 
     #[test]
     fn the_address_is_always_the_last_argument_after_a_separator() {

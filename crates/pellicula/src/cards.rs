@@ -187,9 +187,22 @@ pub(crate) fn leader(fps: u8) -> anyhow::Result<Vec<(Vec<u8>, u32)>> {
     Ok(shown)
 }
 
+pub(crate) fn leader_frames(fps: u8) -> u64 {
+    let cards = u64::from(pellicula_codec::CARDS_SECONDS) * u64::from(fps);
+    cards + u64::from(KEY_DISTANCE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_leader_is_as_long_as_it_is_said_to_be() {
+        for fps in [30, 60] {
+            let shown: u32 = leader(fps).unwrap().iter().map(|(_, n)| n).sum();
+            assert_eq!(u64::from(shown), leader_frames(fps));
+        }
+    }
 
     #[test]
     fn the_cards_last_as_long_as_the_format_says() {
