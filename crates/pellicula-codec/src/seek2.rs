@@ -7,7 +7,7 @@
 //! line wrong, and the numbers read correct it. After a bounded number of
 //! jumps it scans from the last frame known to lie before the one asked for.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 
 use crate::reader2::{BodySource, StreamInfo, VideoSource};
@@ -16,8 +16,6 @@ use crate::reader2::{BodySource, StreamInfo, VideoSource};
 const FORWARD: u64 = 150;
 /// Jumps before a scan.
 const MAX_JUMPS: u32 = 8;
-/// Most frames noted as absent at once when a gap in the sequence is seen.
-const GAP: u64 = 256;
 /// Decoded frames kept for later requests.
 const KEEP: usize = 1024;
 
@@ -79,6 +77,7 @@ pub struct SeekSource<V: VideoAt> {
     retired: u64,
     recent: HashMap<u64, Option<Vec<u8>>>,
     order: VecDeque<u64>,
+    holes: BTreeMap<u64, u64>,
     stats: SeekStats,
 }
 
@@ -112,6 +111,7 @@ impl<V: VideoAt> SeekSource<V> {
             retired: 0,
             recent: HashMap::new(),
             order: VecDeque::new(),
+            holes: BTreeMap::new(),
             stats: SeekStats::default(),
         }
     }
@@ -136,6 +136,10 @@ impl<V: VideoAt> SeekSource<V> {
                 }
             }
         }
+    }
+
+    fn is_in_hole(&self, seq: u64) -> bool {
+        self.holes.range(..=seq).next_back().is_some_and(|(_, &end)| seq < end)
     }
 
     fn retire(&mut self) {
@@ -186,10 +190,8 @@ impl<V: VideoAt> SeekSource<V> {
                     if s > seq {
                         // the frames between the one before and this one are not in the video
                         let from = before.filter(|&b| b < seq).map_or(seq, |b| b + 1);
-                        for gone in from..s.min(from + GAP) {
-                            self.remember(gone, None);
-                        }
-                        self.remember(seq, None);
+                        let end = self.holes.entry(from).or_insert(s);
+                        *end = s.max(*end);
                         return Ok(Pump::Absent);
                     }
                 }
@@ -249,6 +251,9 @@ impl<V: VideoAt> BodySource for SeekSource<V> {
     fn payload(&mut self, seq: u64) -> io::Result<Option<Vec<u8>>> {
         if let Some(hit) = self.recent.get(&seq) {
             return Ok(hit.clone());
+        }
+        if self.is_in_hole(seq) {
+            return Ok(None);
         }
         if seq < self.first.seq || seq > self.last.seq {
             return Ok(None);

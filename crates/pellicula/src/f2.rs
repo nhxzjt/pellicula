@@ -675,6 +675,7 @@ fn extract_each(
     stream: &mut (impl Read + Seek),
     wanted: &[&Entry],
     partial: &Path,
+    patience: usize,
 ) -> Result<Gave> {
     fs::create_dir(partial).with_context(|| format!("cannot create {}", partial.display()))?;
     let scratch = container2::Scratch::beside(partial).map_err(explain)?;
@@ -698,6 +699,7 @@ fn extract_each(
                 let _ = fs::remove_file(&part);
                 let err = explain(err);
                 match lost_frame(&err) {
+                    Some(_) if gave.lost.len() >= patience => return Err(err.context(SeekFailed)),
                     Some(frame) => gave.lost.push((i, frame)),
                     None => return Err(err),
                 }
@@ -865,12 +867,20 @@ fn recover_stored(
     meter: &Meter,
     why: &anyhow::Error,
 ) -> Result<Recovered> {
-    let _ = writeln!(
-        io::stderr(),
-        "note: reading only part of this video did not work ({}); reading all of it once",
-        why.root_cause()
-    );
+    let _ = match lost_frame(why) {
+        Some(_) => writeln!(
+            io::stderr(),
+            "note: part of this video is lost beyond repair; reading all of it once and giving \
+             back the files that are whole"
+        ),
+        None => writeln!(
+            io::stderr(),
+            "note: reading only part of this video did not work ({}); reading all of it once",
+            why.root_cause()
+        ),
+    };
     let (info, _) = probe(ffmpeg, set, meter)?;
+    meter.expect_all_frames();
     let scratch = container2::Scratch::beside(output)?;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -892,6 +902,7 @@ fn recover_stored(
             output,
             only,
             max_bytes,
+            usize::MAX,
             meter,
         ),
         Err(failure) => {
@@ -918,6 +929,7 @@ fn recover_whole(
     max_bytes: u64,
     meter: &Meter,
 ) -> Result<Recovered> {
+    let can_keep = |info: &StreamInfo| room_for_all(info, output);
     // the head may be in the lost part: the table is bound to the data by age, not by it
     let table = open_table(ffmpeg, set, identities, meter, false);
     let (info, mut stream, index, entries) = match table {
@@ -945,8 +957,19 @@ fn recover_whole(
         output,
         only,
         max_bytes,
+        if can_keep(&info) { PATIENCE } else { usize::MAX },
         meter,
     )
+}
+
+const PATIENCE: usize = 1;
+
+fn room_for_all(info: &StreamInfo, output: &Path) -> bool {
+    let data = info.data_frames();
+    let parity = data.div_ceil(u64::from(info.k.max(1))).saturating_mul(u64::from(info.m));
+    let frame = u64::try_from(info.layout.payload_len()).unwrap_or(u64::MAX);
+    let needed = data.saturating_add(parity).saturating_mul(frame).saturating_add(info.stream_len);
+    crate::ops::default_limit(output).is_some_and(|free| free >= needed)
 }
 
 /// Give back the files of `entries` that `only` names (all when empty) and are whole.
@@ -961,6 +984,7 @@ fn extract_picked(
     output: &Path,
     only: &[String],
     max_bytes: u64,
+    patience: usize,
     meter: &Meter,
 ) -> Result<Recovered> {
     let picked: Vec<&Entry> =
@@ -973,7 +997,7 @@ fn extract_picked(
     );
     let mut gave = None;
     let placed = into_place(output, |partial| {
-        let g = extract_each(index, stream, &picked, partial)?;
+        let g = extract_each(index, stream, &picked, partial, patience)?;
         let nothing = g.files == 0 && !g.lost.is_empty();
         gave = Some(g);
         // nothing whole: no folder is made
@@ -1041,6 +1065,9 @@ pub(crate) fn decode(
             return Err(e);
         }
         meter.expect_nothing();
+        if room_for_all(&info, output) {
+            return recover_stored(ffmpeg, set, output, &[], identities, max_bytes, meter, &e);
+        }
         return match recover_whole(ffmpeg, set, output, &[], identities, max_bytes, meter) {
             Err(e) if e.downcast_ref::<SeekFailed>().is_some() => {
                 recover_stored(ffmpeg, set, output, &[], identities, max_bytes, meter, &e)

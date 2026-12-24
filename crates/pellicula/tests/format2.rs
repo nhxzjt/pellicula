@@ -545,6 +545,20 @@ fn the_map_names_where_frames_are_lost_and_which_files_they_hit() {
     // exactly the file or nothing: and what it refuses is what the map said
     let all = pellicula(&["decode", "big-hole.mp4", "all", "-P", "pw.txt"], &s.0);
     assert_eq!(all.status.code(), Some(1));
+    let read = |said: &str| -> u64 {
+        said.split("recovered from ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let once = read(&ok(&["decode", "a.mp4", "sound", "-P", "pw.txt"], &s.0));
+    let again = read(&String::from_utf8_lossy(&all.stdout));
+    assert!(
+        again < once * 4,
+        "{again} video frames read of a damaged video, {once} of a sound one"
+    );
     // the whole files are given back; the damaged ones are not written
     let given: Vec<String> = read_all(&s.0.join("all"))
         .into_iter()

@@ -309,3 +309,21 @@ fn frames_lost_at_random_are_found_as_a_read_from_the_start_finds_them() {
         assert!(read < total * 12, "{name}: read {read} video frames of {total}");
     }
 }
+
+#[test]
+fn a_long_hole_is_looked_for_once() {
+    let (pool, video, info) = video(500);
+    let hold = HOLD as usize;
+    let mut cut = video.clone();
+    cut.drain(80 * hold..460 * hold);
+    let (mut seek, truth) = seeker(&pool, cut, &info);
+    for seq in (80..460).rev() {
+        assert!(!truth.contains_key(&seq));
+        assert!(seek.payload(seq).unwrap().is_none(), "frame {seq} was cut out");
+    }
+    let jumps = seek.stats().jumps;
+    assert!(jumps <= 12, "{jumps} jumps for one hole");
+    for seq in [0, 79, 460, 480] {
+        assert_eq!(seek.payload(seq).unwrap(), truth[&seq], "frame {seq}");
+    }
+}
