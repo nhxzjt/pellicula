@@ -198,7 +198,7 @@ impl Record {
 pub(crate) struct Window {
     opened: Instant,
     due: AtomicU64,
-    shown: AtomicU64,
+    written: AtomicU64,
     record: Mutex<Record>,
 }
 
@@ -207,7 +207,7 @@ impl Window {
         Self {
             opened: Instant::now(),
             due: AtomicU64::new(0),
-            shown: AtomicU64::new(0),
+            written: AtomicU64::new(0),
             record: Mutex::default(),
         }
     }
@@ -224,8 +224,7 @@ impl Window {
         self.with(|r| r.film.clone())
     }
 
-    fn picture(&self, luma: &[u8]) {
-        let number = self.shown.fetch_add(1, Ordering::Relaxed) + 1;
+    fn picture(&self, luma: &[u8], number: u64) {
         let now = u64::try_from(self.opened.elapsed().as_millis()).unwrap_or(u64::MAX);
         if now < self.due.load(Ordering::Relaxed) {
             return;
@@ -236,7 +235,7 @@ impl Window {
     }
 
     pub(crate) fn wrote(&self, luma: &[u8], fps: u8) {
-        self.picture(luma);
+        self.picture(luma, self.written.fetch_add(1, Ordering::Relaxed) + 1);
         self.with(|r| {
             if let Some(reel) = r.film.reels.last_mut() {
                 let from = reel.seconds;
@@ -253,9 +252,8 @@ impl Window {
     }
 
     pub(crate) fn saw(&self, path: &Path, start: Start, frame: u64, luma: &[u8]) {
-        self.picture(luma);
-        self.with(|r| {
-            let Some(reel) = r.reel_of(path) else { return };
+        let number = self.with(|r| {
+            let reel = r.reel_of(path)?;
             let rate = r.rate(reel);
             let length = r.film.reels[reel].seconds;
             let begins = match start {
@@ -266,7 +264,12 @@ impl Window {
             let to = (from + 1.0 / rate).min(length);
             r.film.reels[reel].pass(from, to);
             r.here = Place { reel, seconds: from };
+            let is_placed = length > 0.0 || matches!(start, Start::At(_));
+            is_placed.then(|| whole(begins * rate) + frame + 1)
         });
+        if let Some(number) = number {
+            self.picture(luma, number);
+        }
     }
 
     pub(crate) fn stand(&self, path: &Path, frame: u64) {
@@ -447,10 +450,34 @@ mod tests {
     fn a_window_keeps_the_newest_picture_and_not_more_than_fifteen_a_second() {
         let window = Window::open();
         let luma = drawn(16, scattered);
-        for _ in 0..5 {
-            window.picture(&luma);
+        for number in 1..6 {
+            window.picture(&luma, number);
         }
         assert_eq!(window.newest().unwrap().number, 1);
+    }
+
+    #[test]
+    fn a_picture_that_is_read_carries_its_place_in_the_video_however_often_it_is_read() {
+        let (luma, path) = (drawn(16, scattered), Path::new("a.mp4"));
+        for (length, start, frame, expected) in [
+            (10.0, Start::At(0.0), 0, Some(1)),
+            (10.0, Start::At(5.0), 3, Some(154)),
+            (10.0, Start::BeforeEnd(2.0), 0, Some(241)),
+            (0.0, Start::At(0.0), 7, Some(8)),
+            (0.0, Start::BeforeEnd(2.0), 0, None),
+        ] {
+            let window = Window::open();
+            window.with(|r| {
+                let path = Some(path.to_owned());
+                r.film.reels.push(Reel { path, seconds: length, ..Reel::default() });
+                r.rates.push(30.0);
+            });
+            for _ in 0..3 {
+                window.saw(path, start, frame, &luma);
+                window.due.store(0, Ordering::Relaxed);
+            }
+            assert_eq!(window.newest().map(|cells| cells.number), expected, "{start:?}");
+        }
     }
 
     #[test]
