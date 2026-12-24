@@ -33,6 +33,12 @@ case "$found" in
     *) exit 1 ;;
 esac
 
+address=https://raw.githubusercontent.com/nhxzjt/pellicula/e9b7f12b02cd1ffe9e3f50ebeaf7a990c07d6b55/crates/pellicula/tests/frozen/f2-16.mp4
+env PATH="$system" "$SHELL" -ic "pellicula fetch $address '$scratch/fetched.mp4'"
+stored="$installer/../crates/pellicula/tests/frozen/f2-16.mp4"
+test "$(cksum <"$scratch/fetched.mp4")" = "$(cksum <"$stored")"
+echo "ok: yt-dlp downloads a video"
+
 # A damaged release is refused.
 echo x >>"$scratch/dist/$name.tar.gz"
 if sh <"$installer/install.sh" 2>"$scratch/said"; then exit 1; fi

@@ -38,7 +38,7 @@ struct Cli {
     )]
     ffmpeg: OsString,
 
-    /// Confine FFmpeg with the operating system's sandbox (Linux, macOS).
+    /// Confine FFmpeg with the operating system's sandbox (Windows, Linux, macOS).
     #[arg(
         long,
         global = true,

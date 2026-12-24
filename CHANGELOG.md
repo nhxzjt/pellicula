@@ -14,6 +14,8 @@
   31.5 s.
 - Format 2: a video whose table claims an impossible size for a file is refused with a
   sentence. It ended the program at once; nothing wrong was written. Found by fuzzing.
+- `fetch` takes the address of a plain video file too, for a video kept on a file host. It used
+  to answer that no format fits, because such an address says nothing about the height.
 - A full disk is called a full disk: `encode` said that FFmpeg stopped accepting frames,
   and `decode` advised to raise a limit where only free space helps.
 - macOS: folders left behind by a run that was stopped are cleared again. Whether that run

@@ -30,7 +30,7 @@ fn arguments(url: &str, output: &Path, height: u16) -> Result<Vec<OsString>> {
     // taken only when the host offers nothing else.
     let format = format!(
         "bv[height={height}][vcodec!^=av01]/bv[height<={height}][vcodec!^=av01]\
-         /bv[height={height}]/bv[height<={height}]"
+         /bv[height={height}]/bv[height<={height}]/bv*[height<=?{height}]"
     );
     let fixed = ["--no-config", "--no-playlist", "--no-exec", "--format-sort", "br", "--format"];
     let mut args: Vec<OsString> = fixed.iter().map(OsString::from).collect();
@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(text[text.len() - 2..], ["--", "https://example.com/watch?v=-oops"]);
         assert!(text.contains(&concat!(
             "bv[height=720][vcodec!^=av01]/bv[height<=720][vcodec!^=av01]",
-            "/bv[height=720]/bv[height<=720]"
+            "/bv[height=720]/bv[height<=720]/bv*[height<=?720]"
         )));
         assert!(text.contains(&"50%%.mp4"));
         assert_eq!(text[0], "--no-config");

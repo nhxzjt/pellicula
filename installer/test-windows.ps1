@@ -59,6 +59,11 @@ $env:PATH = "$bare;" + [Environment]::GetEnvironmentVariable('Path', 'User')
 Push-Location "$env:SystemDrive\"
 $said = & $env:ComSpec /d /c 'pellicula doctor' | Out-String
 Assert ($said -match 'everything works') 'a new terminal runs pellicula by name'
+$stored = 'https://raw.githubusercontent.com/nhxzjt/pellicula/e9b7f12b02cd1ffe9e3f50ebeaf7a990c07d6b55/crates/pellicula/tests/frozen/f2-16.mp4'
+$fetched = Join-Path $env:RUNNER_TEMP 'fetched.mp4'
+& $env:ComSpec /d /c "pellicula fetch $stored `"$fetched`" --sandbox require 2>&1" | Out-Host
+$whole = "$PSScriptRoot\..\crates\pellicula\tests\frozen\f2-16.mp4"
+Assert ((Test-Path $fetched) -and (Get-FileHash $fetched).Hash -eq (Get-FileHash $whole).Hash) 'a confined yt-dlp downloads a video'
 Pop-Location
 Assert (Test-Path "$folder\pellicula-gui.exe") 'the app is beside it'
 Assert (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Pellicula.lnk") 'the Start menu has it'
