@@ -836,19 +836,23 @@ fn store(
     meter: &Meter,
     file: fs::File,
 ) -> Result<Stored> {
-    let mut frames = source(ffmpeg, set, info, Some(meter))?;
     let mut writer = io::BufWriter::new(file);
     let mut at = std::collections::HashMap::new();
     let (mut end, mut len) = (0u64, 0usize);
-    while let Some((seq, body)) = frames.next_body()? {
-        if let Some(body) = body {
-            if at.contains_key(&seq) {
-                continue;
+    let copies: Vec<PathBuf> = set.spares.values().map(|v| v.path.clone()).collect();
+    for paths in [set.paths(), copies].into_iter().filter(|p| !p.is_empty()) {
+        let mut frames =
+            FrameSource::new(Frames::chain(ffmpeg, &paths, Some(meter))?, info.clone());
+        while let Some((seq, body)) = frames.next_body()? {
+            if let Some(body) = body {
+                if at.contains_key(&seq) {
+                    continue;
+                }
+                len = body.len();
+                writer.write_all(&body)?;
+                at.insert(seq, end);
+                end += u64::try_from(body.len()).unwrap_or(0);
             }
-            len = body.len();
-            writer.write_all(&body)?;
-            at.insert(seq, end);
-            end += u64::try_from(body.len()).unwrap_or(0);
         }
     }
     let file = writer.into_inner().map_err(io::IntoInnerError::into_error)?;
