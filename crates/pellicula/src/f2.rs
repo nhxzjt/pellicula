@@ -372,7 +372,7 @@ fn stats_for(info: &StreamInfo, meter: &Meter) -> DecodeStats {
         cell: info.layout.profile(),
         group_data: info.k,
         group_parity: info.m,
-        video_frames: meter.done(),
+        video_frames: meter.frames_read(),
         ..DecodeStats::default()
     }
 }
@@ -1189,7 +1189,7 @@ pub(crate) fn verify(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Resul
     let mut reader = Reader2::new(info.clone(), frames)?;
     let bytes =
         io::copy(&mut reader, &mut io::sink()).context("a data frame is lost beyond repair")?;
-    let stats = DecodeStats { video_frames: meter.done(), ..stats_of(&info, &reader) };
+    let stats = DecodeStats { video_frames: meter.frames_read(), ..stats_of(&info, &reader) };
     Ok(Health { bytes, stats })
 }
 
@@ -1445,7 +1445,7 @@ pub(crate) fn verify_map(
         cell: info.layout.profile(),
         group_data: info.k,
         group_parity: info.m,
-        video_frames: meter.done(),
+        video_frames: meter.frames_read(),
         good_frames: map.body_frames.saturating_sub(lost),
         rebuilt_frames: rebuilt,
         bad_frames: beyond,

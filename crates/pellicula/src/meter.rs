@@ -77,6 +77,11 @@ impl Meter {
         self.done.load(Ordering::Relaxed)
     }
 
+    pub(crate) fn frames_read(&self) -> u64 {
+        let all = self.window().and_then(Window::frames).unwrap_or(u64::MAX);
+        self.done().min(all)
+    }
+
     /// Thousandths of the job done, or `None` while the total is unknown.
     /// Never more than 1000, even if the total was an estimate.
     #[must_use]

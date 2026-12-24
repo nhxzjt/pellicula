@@ -107,13 +107,16 @@ fn a_cut_shows_on_the_film_where_it_is_and_nowhere_else() {
         assert_eq!(ops::look(ffmpeg(), &cut, &meter).unwrap(), Some(format));
         assert!(meter.film().seconds() > 20.0);
         let meter = Meter::with_window();
-        if format == 2 {
-            let (_, report) = ops::verify_map(ffmpeg(), &cut, &[], &meter).unwrap();
+        let health = if format == 2 {
+            let (health, report) = ops::verify_map(ffmpeg(), &cut, &[], &meter).unwrap();
             assert_eq!(report.beyond_repair, 0);
+            health
         } else {
-            ops::verify(ffmpeg(), &cut, &meter).unwrap();
-        }
+            ops::verify(ffmpeg(), &cut, &meter).unwrap()
+        };
         let film = meter.film();
+        let frames = as_f64(health.stats.video_frames);
+        assert!(frames > 100.0 && frames <= film.seconds() * 30.0 + 1.0, "{frames}");
         let damage = &film.reels[0].damage;
         assert!(!damage.is_empty() && damage.len() < 3, "{damage:?}");
         for spot in damage {
