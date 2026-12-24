@@ -72,6 +72,9 @@ is new and has to be asked for, because 0.6.1 and older cannot read it.
   means the passphrase you typed. Videos locked under the old reading still open.
 - The installer commands take the installer from the release, not from the main branch, and
   the release lists it in SHA256SUMS.
+- Linux: where the system has no fitting FFmpeg, the installer takes one fixed build whose
+  checksum it knows. Before, it asked for "the latest", which is missing for a while each day.
+- Stopping a job removes the half-made video also when FFmpeg is slow to let go of it.
 - `docs/HOSTS.md` has a survival matrix: every preset through H.264, VP9, AV1 and HEVC at
   1080p and 720p, and once more after a second re-encode. `fast` needs about 21 Mbit/s at
   720p, not 11 as at 1080p.
