@@ -33,10 +33,16 @@ fn main() {
             },
             Err(e) => format!("bad address {e}"),
         },
-        ["spawn", program] => match std::process::Command::new(program).arg("/?").output() {
-            Ok(_) => "started another program".to_owned(),
-            Err(e) => format!("spawn failed {e}"),
-        },
+        ["spawn", program] => {
+            let run = std::process::Command::new(program)
+                .arg("/?")
+                .stdin(std::process::Stdio::piped())
+                .output();
+            match run {
+                Ok(_) => "started another program".to_owned(),
+                Err(e) => format!("spawn failed {e}"),
+            }
+        }
         _ => "unknown request".to_owned(),
     };
     let _ = writeln!(std::io::stdout(), "{said}");
