@@ -537,10 +537,9 @@ fn every_control_is_reached_with_the_tab_key() {
                 let is_control = CONTROLS.contains(&node.accesskit_node().role());
                 let access = node.accesskit_node();
                 let is_strip = access.role() == Role::Slider && access.description().is_none();
-                if is_control && !access.is_disabled() && !is_strip {
-                    if !only_focused || node.is_focused() {
-                        names.push(access.label().unwrap_or_default());
-                    }
+                let is_met = !only_focused || node.is_focused();
+                if is_control && is_met && !access.is_disabled() && !is_strip {
+                    names.push(access.label().unwrap_or_default());
                 }
             }
             names
