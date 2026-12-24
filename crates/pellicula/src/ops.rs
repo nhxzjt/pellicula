@@ -774,7 +774,10 @@ pub(crate) fn explain(error: ArchiveError) -> anyhow::Error {
     let too_large = matches!(&error, ArchiveError::TooLarge { .. });
     let error = anyhow::Error::new(error);
     if too_large {
-        error.context("the partial output was removed; raise the limit with --max-size")
+        error.context(
+            "the partial output was removed; the files need more room than the folder has free, \
+             or than --max-size allows",
+        )
     } else if is_cancelled(&error) {
         anyhow::Error::new(Cancelled)
     } else if stream_fault {

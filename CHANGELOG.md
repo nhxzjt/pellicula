@@ -12,6 +12,10 @@
 - Format 2: `list`, `verify` and `decode` find the first data frame in one read instead of
   in steps of four frames. `list` of a 300 KB album on one PC: 6.4 s, before both changes
   31.5 s.
+- Format 2: a video whose table claims an impossible size for a file is refused with a
+  sentence. It ended the program at once; nothing wrong was written. Found by fuzzing.
+- A full disk is called a full disk: `encode` said that FFmpeg stopped accepting frames,
+  and `decode` advised to raise a limit where only free space helps.
 - macOS: folders left behind by a run that was stopped are cleared again. Whether that run
   still exists is asked of `ps`.
 - Format 2: `encode --format 2 --volume-minutes N` now writes numbered volumes

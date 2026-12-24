@@ -7,7 +7,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufReader, BufWriter, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::thread::{self, JoinHandle};
 
@@ -70,10 +70,28 @@ fn finish(child: &mut Child, what: &str) -> Result<()> {
     Ok(())
 }
 
+fn disk_is_full(file: &Path) -> bool {
+    const NEARLY_NOTHING: u64 = 4 << 20;
+    let whole = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
+    whole
+        .parent()
+        .and_then(|folder| fs4::available_space(folder).ok())
+        .is_some_and(|free| free < NEARLY_NOTHING)
+}
+
+fn stopped(output: &Path) -> String {
+    if disk_is_full(output) {
+        format!("the disk is full: the video cannot be written to {}", output.display())
+    } else {
+        "FFmpeg stopped accepting frames".to_owned()
+    }
+}
+
 /// Encodes luma frames into an MP4 file.
 pub(crate) struct VideoWriter {
     child: Child,
     stdin: Option<BufWriter<ChildStdin>>,
+    output: PathBuf,
     _hold: sandbox::Hold,
 }
 
@@ -102,19 +120,19 @@ impl VideoWriter {
         let mut child = spawn(cmd, program)?;
         let stdin = child.stdin.take().context("FFmpeg has no input pipe")?;
         let stdin = Some(BufWriter::with_capacity(FRAME_LEN, stdin));
-        Ok(Self { child, stdin, _hold: hold })
+        Ok(Self { child, stdin, output: output.to_owned(), _hold: hold })
     }
 
     pub(crate) fn write(&mut self, luma: &[u8]) -> Result<()> {
         let stdin = self.stdin.as_mut().context("video already finished")?;
-        stdin.write_all(luma).context("FFmpeg stopped accepting frames")
+        stdin.write_all(luma).with_context(|| stopped(&self.output))
     }
 
     pub(crate) fn finish(mut self) -> Result<()> {
         if let Some(mut stdin) = self.stdin.take() {
-            stdin.flush().context("FFmpeg stopped accepting frames")?;
+            stdin.flush().with_context(|| stopped(&self.output))?;
         }
-        finish(&mut self.child, "writing the video")
+        finish(&mut self.child, "writing the video").with_context(|| stopped(&self.output))
     }
 }
 

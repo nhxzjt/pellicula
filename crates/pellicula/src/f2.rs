@@ -868,7 +868,8 @@ fn extract_picked(
     let total = picked.iter().filter(|e| !e.dir).try_fold(0u64, |sum, e| sum.checked_add(e.size));
     ensure!(
         total.is_some_and(|t| t <= max_bytes),
-        "the files are larger than the limit of {max_bytes} bytes; raise it with --max-size"
+        "the files are larger than the limit of {max_bytes} bytes: what the folder has free, or \
+         what --max-size allows"
     );
     let mut gave = None;
     let placed = into_place(output, |partial| {
