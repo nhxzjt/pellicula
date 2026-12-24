@@ -277,6 +277,47 @@ read from the kept frames, or the records are walked over them if the table is l
 FFmpeg that has no `ffprobe` beside it). The slow path costs time on a video that cannot be read at all:
 `half.mp4` (half of a video) takes 8 to 12 s per command, an empty or noise file 1 to 2 s.
 
+## B3. Hostile input
+
+`python -I tools/hostile.py WORK SUMMARY.json --pellicula PROGRAM --changed 7 --seed N` (Windows). A
+small album is stored as format 1 and as format 2 for a key file. The two videos are then cut at seven
+places, and copies of them get runs of bytes flipped, zeroed, set to 255 or made random, at the front,
+in the last 8 KB (the sample tables of the MP4) or anywhere; random bytes and a text file named .mp4 are
+added. `list`, `verify` and `decode` read each of them in a process group of its own that may use 1 GB of
+memory and 120 seconds. Good means exit status 0 or 1; a panic, a crash, a timeout and running into the
+memory limit are failures.
+
+2026-12-24, program built from `a11af21`: 816 runs with eight seeds, **0 failures**, most memory
+441 MB, longest run 27.6 s (eight parts side by side).
+
+The first runs used a passphrase, and 74 of 432 ended at the memory limit. The cause is not the hostile
+data: opening with a passphrase needs 1 GiB for scrypt, and the undamaged videos ended the same way at
+that limit and were read at 2 GB. README and threat model say so now.
+
+## B4. Fuzzing the readers of format 2
+
+`cargo +nightly fuzz run TARGET` on Linux (WSL), 30 minutes for each target on 2026-12-24:
+
+| Target | Runs in 30 minutes | Found |
+|---|---|---|
+| `header2` | 5 972 267 | nothing |
+| `layout2` | 463 180 263 | nothing |
+| `seek_index` | 30 626 | nothing |
+| `table` | 445 669 276 | in the first round: a file with an impossible size ended the program (an addition over the largest number). Mended in `68f9b43`; the runs on the left are the round after it |
+| `leader_text` | 75 493 | in the first round: a picture of another size than a video frame ended the program. Mended in `68f9b43`; the runs on the left are the round after it |
+
+Both inputs are tests now. All targets run for a short time in CI.
+
+## B5. Killed in the middle, and a full disk
+
+Killed (`format2_kinds.rs`, `a_decode_that_is_killed_at_five_moments_leaves_nothing_that_is_not_whole`,
+and by hand on Linux with `encode`): no file that is not whole ever stands under its real name; what is left
+is one folder or file ending in `.partial`, which the next run replaces, and the next run works.
+
+Full disk (Linux, a small file system in memory, `encode` and `decode` of format 2): the run ends
+with exit status 1 and says that the disk is full, nothing under a real name is incomplete, and the same
+command works once there is room.
+
 ## B6. Size, speed, memory (the part without FFmpeg)
 
 `crates/pellicula-codec/tests/stream_big.rs` (ignored, `--ignored`): `Encoder2` (depth 11, groups 223 + 32,
@@ -331,8 +372,5 @@ compiled with 1.87 (`--no-run`), not run.
   other encoders, the `safe` setting with the leader (11 of 24 cells), and the x264, VP9 and AV1 cells at
   the 0.45 MB size were not repeated after the groups changed.
 - B2: done again (800 cases, above).
-- Not done: B3 (hostile input in a child process with a memory and time limit), B4 (fuzz targets
-  for header2, layout2, the table, the leader text and the seek index; nothing was written or run),
-  B5 (kill and full disk), B7 (frozen videos), B8 only in part (below).
-  B6 only the part without FFmpeg (above). A4: `format2` and `format2_volumes` took 457 and 1 601 s of
+- B8 only in part (above). A4: `format2` and `format2_volumes` took 457 and 1 601 s of
   wall time under load; they were not made shorter.
