@@ -44,6 +44,7 @@ Source: "{#Programs}\pellicula-gui.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\crates\pellicula-gui\assets\LICENSE-LeagueSpartan.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "tools.ps1"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

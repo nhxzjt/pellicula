@@ -63,9 +63,13 @@ the PATH or, for the app, in its folder. The command line also takes
 ## Use
 
 **The app.** Drop a file or folder on it, type a password, and press *Make
-the video*. The other tabs get files back, check a video and download one
-from YouTube. Every job shows its progress and can be cancelled; nothing
-half-written is left behind.
+the video*. The other words at the top get files back (all of them, or the
+ones you tick), check a video, download one from YouTube, and make and keep
+keys. The large frame shows what is being written or read right now, and the
+strip of film below shows the whole video: light is read, yellow with a notch
+was damaged and rebuilt, cut through is lost. Point at the strip, or use the
+arrow keys, to see the time and the files that lie there. Every job can be
+stopped; nothing half-written is left behind.
 
 ![The app, making a video](docs/app.png)
 

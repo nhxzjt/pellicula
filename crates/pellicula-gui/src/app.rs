@@ -1,772 +1,852 @@
-//! The window: four tabs, one job at a time.
-
-use std::ffi::OsString;
+use std::env;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use eframe::egui::{self, Color32, RichText};
-use pellicula::keys::{self, SecretString};
+use eframe::egui::{
+    self, Context, Layout, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, UiBuilder,
+    ViewportCommand, WidgetInfo, accesskit::Role, pos2, vec2, widgets::text_edit::TextEditState,
+};
+use pellicula::film::{Cells, Film};
 use pellicula::locale::Lang;
-use pellicula::ops::{self, EncodeJob, Health, Preset};
-use pellicula::{Meter, is_cancelled};
 
-use crate::form::{self, Lock};
-use crate::texts::{self, Texts};
+use crate::back::{BackForm, List, Videos, are_videos, missing_parts};
+use crate::form::{Missing, find_tool, keys_folder, remaining};
+use crate::gate::{Gate, Picture};
+use crate::jobs::{Doing, Job, Later, Outcome, Secret, TASKS, Task, Tools, Work};
+use crate::keyring::{Kept, KeysForm, kept_in};
+use crate::look::{INK, INK_STEP, LARGE, LIGHT, SMALL, TEXT, dress, plain, strong};
+use crate::make::MakeForm;
+use crate::others::{CheckForm, DownloadForm};
+use crate::parts::{self, Ground, Mark, Marked, Verdict};
+use crate::strip::{self, HEIGHT, Said, Strip};
+use crate::texts::{self, Texts, texts};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Tab {
-    Encode,
-    Decode,
-    Check,
-    Download,
+const TOP: f32 = 48.0;
+const EDGE: f32 = 24.0;
+const NARROW: f32 = 900.0;
+const BESIDE: f32 = 236.0;
+const TICK: Duration = Duration::from_millis(67);
+const UNSEEN_TICK: Duration = Duration::from_secs(1);
+const SHOWN_NAMES: f32 = 190.0;
+
+pub(crate) struct Done {
+    pub(crate) task: Task,
+    pub(crate) outcome: Outcome,
+    pub(crate) cells: Option<Arc<Cells>>,
+    pub(crate) film: Film,
 }
 
-/// What a finished job has to say.
-enum Outcome {
-    Done { lines: Vec<String>, warning: Option<String>, listing: Vec<String> },
-    Failed(String),
-    Stopped,
+#[allow(clippy::struct_excessive_bools)]
+pub(crate) struct App {
+    pub(crate) lang: Lang,
+    pub(crate) task: Task,
+    pub(crate) tools: Tools,
+    pub(crate) keys_folder: Option<PathBuf>,
+    pub(crate) kept: Vec<Kept>,
+    pub(crate) make: MakeForm,
+    pub(crate) back: BackForm,
+    pub(crate) check: CheckForm,
+    pub(crate) download: DownloadForm,
+    pub(crate) keys: KeysForm,
+    pub(crate) videos: Videos,
+    pub(crate) opened_with: Option<Secret>,
+    pub(crate) job: Option<Job>,
+    pub(crate) done: Option<Done>,
+    pub(crate) is_still: bool,
+    pub(crate) is_asking: bool,
+    is_leaving: bool,
+    pub(crate) has_too_many: bool,
+    held: Option<Arc<Cells>>,
+    gate: Gate,
+    strip: Strip,
+    foot: f32,
+    focus_next: bool,
+    finder: fn() -> Tools,
 }
 
-impl Outcome {
-    fn from_error(error: &anyhow::Error) -> Self {
-        if is_cancelled(error) { Self::Stopped } else { Self::Failed(format!("{error:#}")) }
+pub(crate) fn seconds(whole: u64) -> f64 {
+    Duration::from_secs(whole).as_secs_f64()
+}
+
+pub(crate) fn find_tools() -> Tools {
+    let own = env::current_exe().ok();
+    let beside = own.as_deref().and_then(Path::parent);
+    let path = env::var_os("PATH");
+    let find = |name| find_tool(name, beside, path.as_deref());
+    Tools { ffmpeg: find("ffmpeg"), yt_dlp: find("yt-dlp") }
+}
+
+pub(crate) fn open(folder: &Path) {
+    let program = if cfg!(windows) {
+        let root = env::var_os("SystemRoot").map_or_else(|| "C:\\Windows".into(), PathBuf::from);
+        root.join("explorer.exe")
+    } else if cfg!(target_os = "macos") {
+        "/usr/bin/open".into()
+    } else {
+        "xdg-open".into()
+    };
+    if folder.is_absolute() && folder.is_dir() {
+        let _ = Command::new(program).arg(folder).spawn();
     }
 }
 
-struct Running {
-    meter: Arc<Meter>,
-    started: Instant,
-    label: &'static str,
-    handle: JoinHandle<Outcome>,
-}
-
-/// How the encode job is locked, taken out of the form when it starts.
-enum Seal {
-    Password(SecretString),
-    Keys(PathBuf),
-}
-
-pub(crate) struct App {
-    lang: Lang,
-    tab: Tab,
-    ffmpeg: OsString,
-    yt_dlp: OsString,
-    // Make a video.
-    input: Option<PathBuf>,
-    input_size: u64,
-    video_out: String,
-    preset: Preset,
-    split: bool,
-    split_minutes: u32,
-    enc_lock: Lock,
-    pass1: String,
-    pass2: String,
-    public_key: Option<PathBuf>,
-    // Get files back.
-    videos: Vec<PathBuf>,
-    folder_out: String,
-    dec_lock: Lock,
-    dec_pass: String,
-    private_key: Option<PathBuf>,
-    // Check.
-    check_videos: Vec<PathBuf>,
-    // Download.
-    url: String,
-    download_out: String,
-    running: Option<Running>,
-    outcome: Option<Outcome>,
+fn install_command() -> &'static str {
+    if cfg!(windows) {
+        "irm https://github.com/nhxzjt/pellicula/releases/latest/download/install.ps1 | iex"
+    } else {
+        "curl -fsSL https://github.com/nhxzjt/pellicula/releases/latest/download/install.sh | sh"
+    }
 }
 
 impl App {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        use_system_font(&cc.egui_ctx);
-        let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_owned));
+    pub(crate) fn new(ctx: &Context) -> Self {
+        Self::with(ctx, find_tools, keys_folder(), Lang::detect())
+    }
+
+    pub(crate) fn with(
+        ctx: &Context,
+        finder: fn() -> Tools,
+        keys_folder: Option<PathBuf>,
+        lang: Lang,
+    ) -> Self {
+        dress(ctx);
+        let kept = keys_folder.as_deref().map(kept_in).unwrap_or_default();
         Self {
-            lang: Lang::detect(),
-            tab: Tab::Encode,
-            ffmpeg: form::find_tool("ffmpeg", beside.as_deref()),
-            yt_dlp: form::find_tool("yt-dlp", beside.as_deref()),
-            input: None,
-            input_size: 0,
-            video_out: String::new(),
-            preset: Preset::Fast,
-            split: false,
-            split_minutes: 600,
-            enc_lock: Lock::Password,
-            pass1: String::new(),
-            pass2: String::new(),
-            public_key: None,
-            videos: Vec::new(),
-            folder_out: String::new(),
-            dec_lock: Lock::Password,
-            dec_pass: String::new(),
-            private_key: None,
-            check_videos: Vec::new(),
-            url: String::new(),
-            download_out: default_download().display().to_string(),
-            running: None,
-            outcome: None,
+            lang,
+            task: Task::Make,
+            tools: finder(),
+            keys_folder,
+            kept,
+            make: MakeForm::default(),
+            back: BackForm::default(),
+            check: CheckForm::default(),
+            download: DownloadForm::default(),
+            keys: KeysForm::default(),
+            videos: Videos::default(),
+            opened_with: None,
+            job: None,
+            done: None,
+            is_still: false,
+            is_asking: false,
+            is_leaving: false,
+            has_too_many: false,
+            held: None,
+            gate: Gate::default(),
+            strip: Strip::default(),
+            foot: 90.0,
+            focus_next: false,
+            finder,
         }
     }
 
-    fn t(&self) -> &'static Texts {
-        texts::texts(self.lang)
+    pub(crate) fn texts(&self) -> &'static Texts {
+        texts(self.lang)
     }
 
-    fn set_input(&mut self, path: PathBuf) {
-        self.input_size = form::tree_size(&path);
-        self.video_out = form::video_for(&path).display().to_string();
-        self.input = Some(path);
+    pub(crate) fn start(&mut self, ctx: &Context, work: Work, expected: f64) {
+        ctx.data_mut(egui::util::IdTypeMap::remove_by_type::<TextEditState>);
+        self.focus_next = !ctx.input(|i| i.pointer.any_released());
+        self.done = None;
+        self.held = None;
+        self.strip = Strip::default();
+        self.keys.made = None;
+        self.job = Some(Job::start(ctx, &self.tools, work, expected));
     }
 
-    fn set_videos(&mut self, videos: Vec<PathBuf>) {
-        self.videos = form::in_order(videos);
-        if let Some(first) = self.videos.first() {
-            self.folder_out = form::folder_for(first).display().to_string();
+    pub(crate) fn start_button(
+        &mut self,
+        ui: &mut Ui,
+        text: &str,
+        ready: Result<(), Missing>,
+    ) -> bool {
+        if let Err(missing) = ready {
+            parts::note(ui, texts::missing(self.lang, missing));
+        }
+        let button = |ui: &mut Ui| parts::main_button(ui, text, self.is_still);
+        ui.add_enabled_ui(ready.is_ok(), button).inner.clicked()
+    }
+
+    fn turn_to(&mut self, task: Task) {
+        self.task = task;
+        self.strip = Strip::default();
+        self.has_too_many = false;
+        self.kept = self.keys_folder.as_deref().map(kept_in).unwrap_or_default();
+    }
+
+    fn follow(&mut self, ctx: &Context) {
+        if let Some(known) = self.make.looking.as_ref().and_then(Later::take) {
+            self.make.known = Some(known);
+            self.make.looking = None;
+        }
+        if let Some(peek) = self.videos.looking.as_ref().and_then(Later::take) {
+            self.videos.peek = Some(peek);
+            self.videos.looking = None;
+        }
+        let Some(job) = &mut self.job else { return };
+        let Some(outcome) = job.poll() else {
+            let is_unseen = ctx.input(|i| i.viewport().minimized == Some(true));
+            ctx.request_repaint_after(if is_unseen { UNSEEN_TICK } else { TICK });
+            return;
+        };
+        if let Some(job) = self.job.take() {
+            self.finish(ctx, job, outcome);
         }
     }
 
-    /// Files dropped on the window go to the open tab.
-    fn take_dropped(&mut self, ctx: &egui::Context) {
-        let dropped: Vec<PathBuf> =
-            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).collect());
-        if dropped.is_empty() || self.running.is_some() {
+    pub(crate) fn finish(&mut self, ctx: &Context, job: Job, outcome: Outcome) {
+        self.is_asking = false;
+        if self.is_leaving {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        match outcome {
+            Outcome::Listed(listed) => {
+                if let Some(secret) = self.opened_with.take() {
+                    self.back.list = Some(List::new(listed, secret));
+                }
+                if let Some(peek) = &mut self.videos.peek {
+                    peek.film = job.film;
+                    peek.cells = job.cells.or(peek.cells.take());
+                }
+            }
+            Outcome::KeyMade { path } => {
+                self.kept = self.keys_folder.as_deref().map(kept_in).unwrap_or_default();
+                self.show_new_key(&path);
+            }
+            Outcome::Made(made) => {
+                self.choose_videos(ctx, made.videos.clone());
+                self.show(job, Outcome::Made(made));
+            }
+            Outcome::Checked { health, report, video: Some(video) } => {
+                self.choose_videos(ctx, vec![video.clone()]);
+                self.show(job, Outcome::Checked { health, report, video: Some(video) });
+            }
+            outcome => self.show(job, outcome),
+        }
+    }
+
+    fn show(&mut self, job: Job, outcome: Outcome) {
+        self.done = Some(Done { task: job.task, outcome, cells: job.cells, film: job.film });
+    }
+
+    fn take_dropped(&mut self, ctx: &Context) {
+        let paths: Vec<PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|file| file.path().to_owned()).collect());
+        if paths.is_empty() || self.job.is_some() {
             return;
         }
-        match self.tab {
-            Tab::Encode => {
-                if let Some(first) = dropped.into_iter().next() {
-                    self.set_input(first);
+        self.done = None;
+        self.has_too_many = false;
+        match self.task {
+            Task::Make if paths.len() > 1 => self.has_too_many = true,
+            Task::Make => {
+                if let Some(path) = paths.into_iter().next() {
+                    self.choose_input(ctx, path);
                 }
             }
-            Tab::Decode => self.set_videos(dropped),
-            Tab::Check => self.check_videos = form::in_order(dropped),
-            Tab::Download => return,
+            Task::Back | Task::Check => self.choose_videos(ctx, paths),
+            Task::Download | Task::Keys => {
+                if are_videos(&paths) {
+                    self.turn_to(Task::Back);
+                    self.choose_videos(ctx, paths);
+                }
+            }
         }
-        self.outcome = None;
     }
 
-    /// Collect a finished job.
-    fn poll(&mut self) {
-        let Some(running) = self.running.take_if(|r| r.handle.is_finished()) else { return };
-        let outcome = running
-            .handle
-            .join()
-            .unwrap_or_else(|_| Outcome::Failed("the job stopped unexpectedly".to_owned()));
-        // Names used by this job are taken now; suggest fresh ones.
-        if let Some(input) = &self.input {
-            self.video_out = form::video_for(input).display().to_string();
+    fn heed_close(&mut self, ctx: &Context) {
+        if !ctx.input(|i| i.viewport().close_requested()) || self.job.is_none() {
+            return;
         }
-        if let Some(first) = self.videos.first() {
-            self.folder_out = form::folder_for(first).display().to_string();
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        if self.is_asking {
+            self.leave();
         }
-        self.download_out =
-            form::free_name(Path::new(self.download_out.trim())).display().to_string();
-        self.outcome = Some(outcome);
+        self.is_asking = true;
     }
 
-    fn start(
+    fn leave(&mut self) {
+        self.is_leaving = true;
+        if let Some(job) = &mut self.job {
+            job.stop();
+        }
+    }
+
+    fn lacks(&self) -> Option<bool> {
+        match self.task {
+            Task::Keys => None,
+            _ if self.tools.ffmpeg.is_none() => Some(true),
+            Task::Download if self.tools.yt_dlp.is_none() => Some(false),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn draw(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        self.follow(&ctx);
+        self.heed_close(&ctx);
+        self.take_dropped(&ctx);
+        let all = ctx.content_rect();
+        ui.set_clip_rect(all);
+        let is_narrow = all.width() < NARROW;
+        ui.painter().rect_filled(all, 0.0, LIGHT);
+        let bottom = HEIGHT + 60.0;
+        let top = all.with_max_y(all.top() + TOP);
+        let band = all.with_min_y(all.bottom() - bottom);
+        let middle = Rect::from_min_max(top.left_bottom(), band.right_top());
+        let (dark, light) = divide(middle, is_narrow);
+        within(ui, "top", top.shrink2(vec2(EDGE - 4.0, 0.0)), |ui| self.top(ui, is_narrow));
+        within(ui, "dark", dark, |ui| self.dark(ui, dark, is_narrow));
+        within(ui, "light", light, |ui| self.light(ui, light, is_narrow));
+        ui.painter().rect_filled(band, 0.0, INK);
+        within(ui, "band", band.shrink2(vec2(EDGE, 10.0)), |ui| self.band(ui));
+    }
+
+    fn top(&mut self, ui: &mut Ui, is_narrow: bool) {
+        let t = self.texts();
+        let is_free = self.job.is_none();
+        let mut to = None;
+        ui.horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 14.0;
+            if !is_narrow {
+                let font = strong(TEXT);
+                let galley = ui.painter().layout_no_wrap("Pellicula".to_owned(), font, INK);
+                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                ui.painter().galley(rect.min, galley, INK);
+                ui.add_space(20.0);
+            }
+            ui.add_enabled_ui(is_free, |ui| {
+                for task in TASKS {
+                    let text = match task {
+                        Task::Make => t.task_make,
+                        Task::Back => t.task_back,
+                        Task::Check => t.task_check,
+                        Task::Download => t.task_download,
+                        Task::Keys => t.task_keys,
+                    };
+                    if parts::word(ui, text, self.task == task).clicked() {
+                        to = Some(task);
+                    }
+                }
+            });
+        });
+        if let Some(task) = to {
+            self.turn_to(task);
+        }
+    }
+
+    fn shown_done(&self) -> Option<&Done> {
+        self.done.as_ref().filter(|done| done.task == self.task)
+    }
+
+    fn picture(&mut self) -> (Picture<'_>, Vec<String>, Option<&'static str>) {
+        let (t, lang) = (self.texts(), self.lang);
+        if self.is_still && self.held.is_none() {
+            self.held = self.job.as_ref().and_then(|job| job.cells.clone());
+        } else if !self.is_still {
+            self.held = None;
+        }
+        if let Some(job) = &self.job {
+            let is_writing = job.doing() == Doing::Making;
+            if let Some(cells) = self.held.as_ref().or(job.cells.as_ref()) {
+                let seen = texts::seen_frame(lang, cells.number, is_writing);
+                return (Picture::Frame(cells), vec![seen], None);
+            }
+            if let (Task::Make, Some((_, bytes))) = (job.task, &self.make.known) {
+                let seen = texts::seen_bits(lang, &bytes.name);
+                return (Picture::Bytes(bytes), vec![seen], None);
+            }
+            return (Picture::Snail, Vec::new(), None);
+        }
+        if let Some(done) = self.done.as_ref().filter(|done| done.task == self.task)
+            && let Some(cells) = &done.cells
+        {
+            let seen = texts::seen_last(lang, cells.number);
+            return (Picture::Frame(cells), vec![seen], None);
+        }
+        match self.task {
+            Task::Make => match &self.make.known {
+                Some((_, bytes)) if !bytes.start.is_empty() => {
+                    let seen = texts::seen_bits(lang, &bytes.name);
+                    (Picture::Bytes(bytes), vec![seen], None)
+                }
+                _ => (Picture::Snail, vec![t.tagline.to_owned()], Some(t.drop_input)),
+            },
+            Task::Back | Task::Check => {
+                match self.videos.peek.as_ref().and_then(|p| p.cells.as_ref()) {
+                    Some(cells) => {
+                        let seen = texts::seen_frame(lang, cells.number, false);
+                        (Picture::Frame(cells), vec![seen], None)
+                    }
+                    None => (Picture::Snail, Vec::new(), Some(t.drop_videos)),
+                }
+            }
+            Task::Download => (Picture::Snail, Vec::new(), Some(t.drop_nothing)),
+            Task::Keys => match &self.keys.code {
+                Some(code) => (Picture::Code(code), vec![texts::seen_code(lang, &code.name)], None),
+                None => (Picture::Snail, vec![t.drop_keys.to_owned()], None),
+            },
+        }
+    }
+
+    fn dark(&mut self, ui: &mut Ui, area: Rect, is_narrow: bool) {
+        let t = self.texts();
+        ui.painter().rect_filled(area, 0.0, INK_STEP);
+        let has_code = self.task == Task::Keys && self.keys.code.is_some() && self.job.is_none();
+        let frame = if is_narrow {
+            Rect::from_min_size(area.min, vec2(area.height() * 16.0 / 9.0, area.height()))
+        } else if has_code {
+            area
+        } else {
+            let width = area.width().min((area.height() - 112.0) * 16.0 / 9.0);
+            Rect::from_min_size(area.min, vec2(width, width * 9.0 / 16.0))
+        };
+        let mut gate = std::mem::take(&mut self.gate);
+        let is_still = self.is_still;
+        let has_too_many = self.has_too_many;
+        let (picture, small, large) = self.picture();
+        let mut said: Vec<&str> = large.into_iter().collect();
+        said.extend(small.iter().map(String::as_str));
+        let value = if said.is_empty() { t.snail.to_owned() } else { said.join(". ") };
+        gate.show(ui, frame, picture, is_still, (t.frame, &value));
+        self.gate = gate;
+        if ui.input(|i| !i.raw.hovered_files.is_empty()) && self.job.is_none() {
+            let stroke = Stroke::new(4.0, LIGHT);
+            ui.painter().rect_stroke(frame, 0.0, stroke, StrokeKind::Inside);
+        }
+        let words = if is_narrow {
+            area.with_min_x(frame.right())
+        } else if has_code {
+            return;
+        } else {
+            area.with_min_y(frame.bottom())
+        };
+        within(ui, "words", words.shrink2(vec2(EDGE, 20.0)), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if let Some(large) = large {
+                parts::say(ui, large, strong(LARGE), Ground::Dark, Role::Label);
+            }
+            if has_too_many {
+                parts::say(ui, t.one_only, plain(TEXT), Ground::Dark, Role::Label);
+            }
+            for text in &small {
+                parts::say(ui, text, plain(TEXT), Ground::Dark, Role::Label);
+            }
+        });
+    }
+
+    fn light(&mut self, ui: &mut Ui, area: Rect, is_narrow: bool) {
+        let area = area.shrink2(vec2(EDGE, 0.0));
+        let foot = self.foot.min(area.height() * if is_narrow { 1.0 } else { 0.6 });
+        let beside = area.right() - BESIDE;
+        let body = if is_narrow {
+            area.with_max_x(beside - EDGE).with_max_y(area.bottom() - 8.0)
+        } else {
+            area.with_max_y(area.bottom() - foot)
+        };
+        let body = body.with_min_y(area.top() + 16.0);
+        let salt = (self.task, self.job.is_some(), self.shown_done().is_some(), self.is_asking);
+        within(ui, "body", body, |ui| {
+            ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(560.0));
+                ui.add_space(4.0);
+                self.body(ui);
+                ui.add_space(8.0);
+            });
+        });
+        let place = area.with_min_y(area.bottom() - foot + 12.0);
+        let place = if is_narrow { place.with_min_x(beside) } else { place };
+        let used = within(ui, "foot", place, |ui| {
+            ui.set_max_width(ui.available_width().min(560.0));
+            self.foot(ui);
+            ui.min_rect().height()
+        });
+        let wanted = used + 12.0 + 18.0;
+        if (wanted - self.foot).abs() > 0.5 {
+            self.foot = wanted;
+            ui.ctx().request_discard("the foot changed its height");
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui) {
+        let t = self.texts();
+        if self.is_asking {
+            parts::verdict(ui, t.ask_close, Verdict::Neither);
+            parts::line(ui, t.ask_close_note);
+        } else if self.job.is_some() {
+            self.running(ui);
+        } else if self.shown_done().is_some() {
+            self.done_body(ui);
+        } else if let Some(is_ffmpeg) = self.lacks() {
+            let (name, note) = if is_ffmpeg {
+                (t.no_ffmpeg, t.no_ffmpeg_note)
+            } else {
+                (t.no_yt_dlp, t.no_yt_dlp_note)
+            };
+            parts::verdict(ui, name, Verdict::Cut);
+            parts::line(ui, note);
+            parts::command(ui, install_command());
+        } else {
+            match self.task {
+                Task::Make => self.make_body(ui),
+                Task::Back => self.back_body(ui),
+                Task::Check => self.check_body(ui),
+                Task::Download => self.download_body(ui),
+                Task::Keys => self.keys_body(ui),
+            }
+        }
+    }
+
+    fn foot(&mut self, ui: &mut Ui) {
+        let t = self.texts();
+        let is_still = self.is_still;
+        if self.is_asking {
+            if self.first(ui, |ui| parts::main_button(ui, t.keep_working, is_still)) {
+                self.is_asking = false;
+            }
+            if parts::button(ui, t.stop_and_close).clicked() {
+                self.leave();
+            }
+        } else if let Some(job) = &self.job {
+            let is_free = !job.is_stopping;
+            let stop =
+                |ui: &mut Ui| ui.add_enabled_ui(is_free, |ui| parts::button(ui, t.stop)).inner;
+            if self.first(ui, stop)
+                && let Some(job) = &mut self.job
+            {
+                job.stop();
+            }
+        } else if self.shown_done().is_some() {
+            self.done_foot(ui);
+        } else if self.lacks().is_some() {
+            if parts::main_button(ui, t.copy_command, is_still).clicked() {
+                ui.ctx().copy_text(install_command().to_owned());
+            }
+            if parts::button(ui, t.look_again).clicked() {
+                self.tools = (self.finder)();
+            }
+        } else {
+            match self.task {
+                Task::Make => self.make_foot(ui),
+                Task::Back => self.back_foot(ui),
+                Task::Check => self.check_foot(ui),
+                Task::Download => self.download_foot(ui),
+                Task::Keys => self.keys_foot(ui),
+            }
+        }
+    }
+
+    pub(crate) fn first(
         &mut self,
-        ctx: &egui::Context,
-        label: &'static str,
-        job: impl FnOnce(&Meter) -> Outcome + Send + 'static,
-    ) {
-        let meter = Arc::new(Meter::new());
-        let shared = Arc::clone(&meter);
-        let ctx = ctx.clone();
-        let handle = thread::spawn(move || {
-            let outcome = job(&shared);
-            ctx.request_repaint();
-            outcome
-        });
-        self.running = Some(Running { meter, started: Instant::now(), label, handle });
-        self.outcome = None;
+        ui: &mut Ui,
+        show: impl FnOnce(&mut Ui) -> egui::Response,
+    ) -> bool {
+        let response = show(ui);
+        if self.focus_next && response.enabled() {
+            response.request_focus();
+            self.focus_next = false;
+        }
+        response.clicked()
     }
 
-    fn header(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.heading(RichText::new("Pellicula").strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut self.lang, Lang::Vi, "VI");
-                ui.selectable_value(&mut self.lang, Lang::En, "EN");
-            });
+    fn running(&mut self, ui: &mut Ui) {
+        let (t, lang) = (self.texts(), self.lang);
+        let Some(job) = &self.job else { return };
+        let doing = match job.doing() {
+            _ if job.is_stopping => t.stopping,
+            Doing::Making => t.making,
+            Doing::Listing => t.listing,
+            Doing::Taking => t.taking,
+            Doing::Checking => t.checking,
+            Doing::Fetching => t.fetching,
+            Doing::Keying => t.making_key,
+        };
+        parts::verdict(ui, doing, Verdict::Neither);
+        let Some(meter) = job.meter() else { return };
+        let done = meter.per_mille();
+        let percent = done.map(|p| format!("{} %", p / 10));
+        let elapsed = job.started.elapsed().as_secs();
+        let left = done
+            .filter(|_| job.meters.len() == 1)
+            .and_then(|p| remaining(elapsed, p))
+            .map(|seconds| texts::left(lang, seconds));
+        let text = percent.clone().unwrap_or_else(|| "\u{2026}".to_owned());
+        let galley = ui.painter().layout_no_wrap(text, plain(LARGE), INK);
+        let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, t.progress));
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_value(percent.unwrap_or_else(|| doing.to_owned()));
+            if let Some(done) = done {
+                node.set_numeric_value(f64::from(done) / 10.0);
+                node.set_min_numeric_value(0.0);
+                node.set_max_numeric_value(100.0);
+            }
         });
-        ui.label(RichText::new(self.t().tagline).weak());
-        ui.add_space(6.0);
-        let t = self.t();
-        ui.horizontal(|ui| {
-            for (tab, name) in [
-                (Tab::Encode, t.tab_encode),
-                (Tab::Decode, t.tab_decode),
-                (Tab::Check, t.tab_check),
-                (Tab::Download, t.tab_download),
-            ] {
-                let enabled = self.running.is_none();
-                if ui
-                    .add_enabled(enabled, egui::Button::selectable(self.tab == tab, name))
-                    .clicked()
-                {
-                    self.tab = tab;
-                    self.outcome = None;
+        ui.painter().galley(rect.min, galley, INK);
+        if let Some(left) = left {
+            parts::line(ui, &left);
+        }
+        if job.doing() == Doing::Making && job.film.seconds() > 0.0 {
+            parts::line(ui, &texts::film_written(lang, job.film.seconds()));
+        }
+    }
+
+    fn done_body(&mut self, ui: &mut Ui) {
+        let (t, lang) = (self.texts(), self.lang);
+        let Some(done) = self.shown_done() else { return };
+        match &done.outcome {
+            Outcome::Made(made) => {
+                parts::verdict(ui, t.made, Verdict::Whole);
+                parts::line(ui, &texts::encoded(lang, made));
+                file_names(ui, "made", &made.videos);
+                if !made.skipped.is_empty() {
+                    parts::line(ui, &texts::skipped(lang, made.skipped.len()));
+                    file_names(ui, "skipped", &made.skipped);
+                }
+                parts::line(ui, t.made_next);
+            }
+            Outcome::Taken { found, to } => {
+                let is_whole = found.damaged.is_empty() && !found.names_lost;
+                let mark = if is_whole { Verdict::Whole } else { Verdict::Cut };
+                parts::verdict(ui, &texts::recovered(lang, found), mark);
+                if !found.damaged.is_empty() {
+                    parts::line(ui, &texts::could_not_save(lang, found.damaged.len()));
+                    let lines: Vec<_> = found
+                        .damaged
+                        .iter()
+                        .map(|f| (f.path.clone(), texts::damaged_file(lang, f)))
+                        .collect();
+                    parts::names(ui, "damaged", &lines, SHOWN_NAMES);
+                }
+                if found.names_lost {
+                    parts::line(ui, t.names_lost);
+                }
+                let missing = missing_parts(&done.film);
+                if !missing.is_empty() {
+                    parts::line(ui, &texts::part_missing(lang, &missing));
+                }
+                parts::line(ui, &texts::saved_in(lang, found.bytes, to));
+            }
+            Outcome::Checked { health, report, video } => {
+                let lost = report.as_ref().map_or(0, |r| r.beyond_repair);
+                if lost == 0 {
+                    parts::verdict(ui, t.healthy, Verdict::Whole);
+                    parts::line(ui, &texts::health(lang, health));
+                    if health.is_worn() {
+                        parts::line(ui, t.worn);
+                    }
+                } else {
+                    parts::verdict(ui, t.not_healthy, Verdict::Cut);
+                    parts::line(ui, &texts::beyond_repair(lang, lost));
+                }
+                let missing = missing_parts(&done.film);
+                if !missing.is_empty() {
+                    parts::line(ui, &texts::part_missing(lang, &missing));
+                }
+                if let Some(report) = report.as_ref().filter(|r| r.beyond_repair > 0) {
+                    if !report.files.is_empty() {
+                        parts::line(ui, &texts::lie_in_loss(lang, report.files.len()));
+                        let lines: Vec<_> =
+                            report.files.iter().map(|f| (f.clone(), String::new())).collect();
+                        parts::names(ui, "lost", &lines, SHOWN_NAMES);
+                    } else if report.names_unread.is_some() {
+                        parts::line(ui, t.files_unknown);
+                    } else if self.check.did_unlock {
+                        parts::line(ui, t.no_file_hit);
+                    } else {
+                        parts::line(ui, t.name_them);
+                    }
+                }
+                if let Some(video) = video {
+                    parts::line(ui, &video.display().to_string());
                 }
             }
-        });
-        ui.add_space(4.0);
+            Outcome::Stopped => {
+                parts::verdict(ui, t.stopped, Verdict::Neither);
+                parts::line(ui, t.stopped_note);
+            }
+            Outcome::Failed { reason, text, with_key, left } => {
+                let title = if left.is_some() { t.partly } else { t.failed };
+                parts::verdict(ui, title, Verdict::Cut);
+                parts::line(ui, texts::why(lang, *reason, *with_key).unwrap_or(text));
+                if let Some(left) = left {
+                    parts::line(ui, &left.display().to_string());
+                }
+            }
+            Outcome::Listed(_) | Outcome::KeyMade { .. } => {}
+        }
     }
 
-    fn encode_tab(&mut self, ui: &mut egui::Ui) {
-        let t = self.t();
-        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let picked: Vec<PathBuf> = self.input.iter().cloned().collect();
-        let detail = self.input.as_ref().map(|_| form::size(self.input_size));
-        drop_zone(ui, t.drop_input, hovering, &picked, detail);
-        ui.horizontal(|ui| {
-            if ui.button(t.pick_file).clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_file()
-            {
-                self.set_input(path);
+    fn done_foot(&mut self, ui: &mut Ui) {
+        let t = self.texts();
+        let is_still = self.is_still;
+        let place = self.shown_done().and_then(|done| match &done.outcome {
+            Outcome::Made(made) => made.videos.first().and_then(|v| v.parent()).map(Path::to_owned),
+            Outcome::Taken { to, .. } => Some(to.clone()),
+            Outcome::Checked { video, .. } => {
+                video.as_deref().and_then(Path::parent).map(Path::to_owned)
             }
-            if ui.button(t.pick_folder).clicked()
-                && let Some(path) = rfd::FileDialog::new().pick_folder()
-            {
-                self.set_input(path);
-            }
+            Outcome::Failed { left, .. } => left.clone(),
+            _ => None,
         });
-
-        section(ui, t.speed);
-        for (preset, name, note) in [
-            (Preset::Fast, t.fast, t.fast_note),
-            (Preset::Balanced, t.balanced, t.balanced_note),
-            (Preset::Safe, t.safe, t.safe_note),
-        ] {
-            ui.horizontal(|ui| {
-                ui.radio_value(&mut self.preset, preset, name);
-                ui.label(RichText::new(note).weak());
-            });
-        }
-
-        section(ui, t.save_video_as);
-        path_field(ui, &mut self.video_out, t.choose, || {
-            rfd::FileDialog::new().add_filter("MP4", &["mp4"]).save_file()
-        });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.split, t.split);
-            ui.add_enabled(
-                self.split,
-                egui::DragValue::new(&mut self.split_minutes)
-                    .range(1..=720)
-                    .suffix(format!(" {}", t.minutes)),
-            );
-        });
-        ui.label(RichText::new(t.split_note).weak().small());
-
-        section(ui, t.lock_with);
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.enc_lock, Lock::Password, t.password);
-            ui.radio_value(&mut self.enc_lock, Lock::KeyFile, t.key_file);
-        });
-        match self.enc_lock {
-            Lock::Password => {
-                secret_field(ui, &mut self.pass1, t.password);
-                secret_field(ui, &mut self.pass2, t.password_again);
-                ui.label(RichText::new(t.password_note).color(warn_color(ui)).small());
-            }
-            Lock::KeyFile => {
-                key_field(ui, &mut self.public_key, t.public_key_file, t.choose, &["pub"]);
-                ui.label(RichText::new(t.key_note).small());
-            }
-        }
-
-        let mut ready = form::encode_ready(
-            self.input.as_deref(),
-            &self.video_out,
-            self.enc_lock,
-            (&self.pass1, &self.pass2),
-            self.public_key.as_deref(),
+        let is_retry = matches!(
+            self.shown_done().map(|d| &d.outcome),
+            Some(Outcome::Stopped | Outcome::Failed { .. })
         );
-        if ready.is_ok() && !self.split && Path::new(self.video_out.trim()).exists() {
-            ready = Err(form::Missing::OutputExists);
-        }
-        if start_button(ui, self.lang, t.start_encode, ready) {
-            self.start_encode(ui.ctx());
-        }
-    }
-
-    fn start_encode(&mut self, ctx: &egui::Context) {
-        let Some(input) = self.input.clone() else { return };
-        let mut job = EncodeJob::new(input, PathBuf::from(self.video_out.trim()), self.preset);
-        if self.split {
-            job.split_every(self.split_minutes);
-        }
-        let seal = match (self.enc_lock, &self.public_key) {
-            (Lock::KeyFile, Some(key)) => Seal::Keys(key.clone()),
-            _ => Seal::Password(SecretString::from(std::mem::take(&mut self.pass1))),
+        let again = if is_retry { t.back } else { t.another };
+        let is_over = if let Some(place) = place {
+            if self.first(ui, |ui| parts::main_button(ui, t.open_folder, is_still)) {
+                open(&place);
+            }
+            parts::button(ui, again).clicked()
+        } else {
+            self.first(ui, |ui| parts::main_button(ui, again, is_still))
         };
-        self.pass2.clear();
-        let (ffmpeg, lang) = (self.ffmpeg.clone(), self.lang);
-        self.start(ctx, self.t().working, move |meter| {
-            let encryptor = match seal {
-                Seal::Password(passphrase) => Ok(keys::passphrase_encryptor(passphrase)),
-                Seal::Keys(path) => {
-                    keys::read_recipients(&path).and_then(|keys| keys::recipients_encryptor(&keys))
-                }
-            };
-            match encryptor.and_then(|e| ops::encode(&ffmpeg, &job, e, meter)) {
-                Ok(done) => {
-                    let mut lines = vec![match lang {
-                        Lang::Vi => format!(
-                            "{} file ({}) thành {} video:",
-                            done.files,
-                            form::size(done.bytes),
-                            form::duration(done.seconds)
-                        ),
-                        Lang::En => format!(
-                            "{} files ({}) in {} of video:",
-                            done.files,
-                            form::size(done.bytes),
-                            form::duration(done.seconds)
-                        ),
-                    }];
-                    lines.extend(done.videos.iter().map(|v| format!("  {}", v.display())));
-                    lines.push(texts::texts(lang).next_upload.to_owned());
-                    Outcome::Done { lines, warning: None, listing: Vec::new() }
-                }
-                Err(error) => Outcome::from_error(&error),
+        if is_over {
+            self.done = None;
+            if !is_retry {
+                self.clear();
             }
-        });
+        }
     }
 
-    fn decode_tab(&mut self, ui: &mut egui::Ui) {
-        let t = self.t();
-        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let videos = self.videos.clone();
-        drop_zone(ui, t.drop_videos, hovering, &videos, None);
-        if ui.button(t.pick_videos).clicked()
-            && let Some(paths) = video_dialog().pick_files()
-        {
-            self.set_videos(paths);
-        }
-
-        section(ui, t.put_files_in);
-        path_field(ui, &mut self.folder_out, t.choose, || rfd::FileDialog::new().pick_folder());
-
-        section(ui, t.lock_with);
-        ui.horizontal(|ui| {
-            ui.radio_value(&mut self.dec_lock, Lock::Password, t.password);
-            ui.radio_value(&mut self.dec_lock, Lock::KeyFile, t.key_file);
-        });
-        match self.dec_lock {
-            Lock::Password => secret_field(ui, &mut self.dec_pass, t.password),
-            Lock::KeyFile => {
-                key_field(ui, &mut self.private_key, t.private_key_file, t.choose, &[]);
+    fn clear(&mut self) {
+        match self.task {
+            Task::Make => {
+                self.make.input = None;
+                self.make.known = None;
+                self.make.output.clear();
             }
-        }
-
-        let lock = (self.dec_lock, self.dec_pass.as_str(), self.private_key.as_deref());
-        let ready =
-            form::decode_ready(&self.videos, Some(&self.folder_out), lock.0, lock.1, lock.2);
-        let list_ready = form::decode_ready(&self.videos, None, lock.0, lock.1, lock.2);
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            let big = egui::vec2(160.0, 34.0);
-            if ui
-                .add_enabled(
-                    ready.is_ok(),
-                    egui::Button::new(RichText::new(t.start_decode).strong()).min_size(big),
-                )
-                .clicked()
-            {
-                self.start_decode(ui.ctx(), false);
+            Task::Back | Task::Check => {
+                self.back.list = None;
+                self.back.to.clear();
+                self.videos = Videos::default();
             }
-            if ui
-                .add_enabled(list_ready.is_ok(), egui::Button::new(t.start_list).min_size(big))
-                .clicked()
-            {
-                self.start_decode(ui.ctx(), true);
+            Task::Download => {
+                self.download.address.clear();
+                self.download.to.clear();
             }
-        });
-        if let Err(missing) = ready {
-            ui.label(RichText::new(texts::missing(self.lang, missing)).weak());
+            Task::Keys => {}
         }
-        sandbox_note(ui, t);
     }
 
-    fn start_decode(&mut self, ctx: &egui::Context, only_list: bool) {
-        let videos = self.videos.clone();
-        let output = PathBuf::from(self.folder_out.trim());
-        let key = match (self.dec_lock, &self.private_key) {
-            (Lock::KeyFile, Some(path)) => Err(path.clone()),
-            _ => Ok(SecretString::from(std::mem::take(&mut self.dec_pass))),
+    fn film(&self) -> (Option<&Film>, f64, bool) {
+        if let Some(job) = &self.job {
+            return (Some(&job.film), job.expected, job.doing() == Doing::Making);
+        }
+        if let Some(done) = self.shown_done() {
+            return (Some(&done.film), 0.0, false);
+        }
+        let film = self.videos.peek.as_ref().map(|p| &p.film);
+        (film.filter(|_| matches!(self.task, Task::Back | Task::Check)), 0.0, false)
+    }
+
+    fn band(&mut self, ui: &mut Ui) {
+        let (t, lang) = (self.texts(), self.lang);
+        let area = ui.max_rect();
+        let line = area.with_max_y(area.top() + 26.0);
+        let below = area.with_min_y(area.bottom() - HEIGHT);
+        let mut strip = std::mem::take(&mut self.strip);
+        let empty = Film::default();
+        let (film, expected, is_writing) = self.film();
+        let film = film.unwrap_or(&empty);
+        let hurt = |of: fn(&pellicula::film::Damage) -> u64| {
+            film.reels.iter().any(|r| r.damage.iter().any(|d| of(d) > 0))
         };
-        let (ffmpeg, lang) = (self.ffmpeg.clone(), self.lang);
-        self.start(ctx, self.t().working, move |meter| {
-            let identities = match key {
-                Ok(passphrase) => Ok(keys::passphrase_identities(passphrase)),
-                Err(path) => keys::read_identities(&[path]),
-            };
-            let identities = match identities {
-                Ok(identities) => identities,
-                Err(error) => return Outcome::from_error(&error),
-            };
-            if only_list {
-                let mut listing = Vec::new();
-                let found = ops::list(&ffmpeg, &videos, &identities, meter, |path, size| {
-                    listing.push(match size {
-                        Some(size) => format!("{:>10}  {path}", form::size(size)),
-                        None => format!("{:>10}  {path}/", ""),
-                    });
-                });
-                return match found {
-                    Ok(found) => Outcome::Done {
-                        lines: vec![format!(
-                            "{} {}, {}",
-                            found.files,
-                            texts::texts(lang).files,
-                            form::size(found.bytes)
-                        )],
-                        warning: None,
-                        listing,
-                    },
-                    Err(error) => Outcome::from_error(&error),
+        let (rebuilt, lost) = (hurt(|d| d.rebuilt), hurt(|d| d.lost));
+        let reels = film.reels.iter().filter(|r| !r.is_missing()).count();
+        let summary = match film.seconds() {
+            length if length <= 0.0 => t.film_empty.to_owned(),
+            length if is_writing => texts::film_written(lang, length),
+            length => texts::film_length(lang, length, reels),
+        };
+        let describe = |small: &strip::Small, state: &texts::Stretch| {
+            let (from, to) = small.places();
+            let number = film.reels.get(small.reel).and_then(|r| r.number);
+            let part = number.filter(|_| film.reels.len() > 1);
+            let names: Vec<&str> = film.files_between(from, to).map(|f| f.path.as_str()).collect();
+            texts::stretch(lang, part, from, to, state, &names)
+        };
+        let said = Said { name: t.film, help: t.film_keys, empty: &summary };
+        let text = within(ui, "strip", below, |ui| strip.show(ui, film, expected, &said, describe));
+        let mut has_other_language = false;
+        let mut is_still = self.is_still;
+        within(ui, "line", line, |ui| {
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                has_other_language =
+                    parts::small_word(ui, "language", t.other_language, Ground::Dark).clicked();
+                let still = Marked {
+                    mark: Mark::Tick,
+                    state: Some(is_still),
+                    text: t.less_motion,
+                    ground: Ground::Dark,
+                    font: plain(SMALL),
                 };
-            }
-            match ops::decode(&ffmpeg, &videos, &output, &identities, u64::MAX, meter) {
-                Ok(found) => Outcome::Done {
-                    lines: vec![match lang {
-                        Lang::Vi => format!(
-                            "{} file ({}) nằm trong {}",
-                            found.files,
-                            form::size(found.bytes),
-                            output.display()
-                        ),
-                        Lang::En => format!(
-                            "{} files ({}) are in {}",
-                            found.files,
-                            form::size(found.bytes),
-                            output.display()
-                        ),
-                    }],
-                    warning: None,
-                    listing: Vec::new(),
-                },
-                Err(error) => Outcome::from_error(&error),
-            }
-        });
-    }
-
-    fn check_tab(&mut self, ui: &mut egui::Ui) {
-        let t = self.t();
-        ui.label(t.check_note);
-        ui.add_space(4.0);
-        let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
-        let videos = self.check_videos.clone();
-        drop_zone(ui, t.drop_videos, hovering, &videos, None);
-        if ui.button(t.pick_videos).clicked()
-            && let Some(paths) = video_dialog().pick_files()
-        {
-            self.check_videos = form::in_order(paths);
-        }
-        let ready = if self.check_videos.is_empty() { Err(form::Missing::Videos) } else { Ok(()) };
-        if start_button(ui, self.lang, t.start_check, ready) {
-            let (videos, ffmpeg, lang) =
-                (self.check_videos.clone(), self.ffmpeg.clone(), self.lang);
-            self.start(ui.ctx(), t.working, move |meter| {
-                match ops::verify(&ffmpeg, &videos, meter) {
-                    Ok(health) => healthy(lang, &health, Vec::new()),
-                    Err(error) => Outcome::from_error(&error),
+                if parts::marked(ui, still).clicked() {
+                    is_still = !is_still;
                 }
+                ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if let Some(text) = &text {
+                        parts::small_line(ui, text);
+                        return;
+                    }
+                    if !rebuilt && !lost {
+                        parts::small_line(ui, &summary);
+                    }
+                    if rebuilt {
+                        strip::legend(ui, false);
+                        parts::small_line(ui, t.mark_rebuilt);
+                    }
+                    if lost {
+                        strip::legend(ui, true);
+                        parts::small_line(ui, t.mark_lost);
+                    }
+                });
             });
-        }
-        sandbox_note(ui, t);
-    }
-
-    fn download_tab(&mut self, ui: &mut egui::Ui) {
-        let t = self.t();
-        ui.label(t.download_note);
-        section(ui, t.address);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.url)
-                .hint_text("https://www.youtube.com/watch?v=…")
-                .desired_width(f32::INFINITY),
-        );
-        section(ui, t.save_as);
-        path_field(ui, &mut self.download_out, t.choose, || {
-            rfd::FileDialog::new().add_filter("MP4", &["mp4"]).save_file()
         });
-        let ready = form::download_ready(&self.url, &self.download_out);
-        if start_button(ui, self.lang, t.start_download, ready) {
-            let url = self.url.trim().to_owned();
-            let output = PathBuf::from(self.download_out.trim());
-            let (ffmpeg, yt_dlp, lang) = (self.ffmpeg.clone(), self.yt_dlp.clone(), self.lang);
-            self.start(ui.ctx(), t.downloading, move |meter| {
-                if let Err(error) = ops::fetch(&ffmpeg, &yt_dlp, &url, &output, 1080) {
-                    return Outcome::from_error(&error);
-                }
-                match ops::verify(&ffmpeg, std::slice::from_ref(&output), meter) {
-                    Ok(health) => healthy(lang, &health, vec![output.display().to_string()]),
-                    Err(error) => Outcome::from_error(&error),
-                }
-            });
+        self.strip = strip;
+        self.is_still = is_still;
+        if has_other_language {
+            self.lang = if self.lang == Lang::En { Lang::Vi } else { Lang::En };
         }
-        sandbox_note(ui, t);
     }
+}
 
-    fn progress(&self, ui: &mut egui::Ui) {
-        let Some(running) = &self.running else { return };
-        let t = self.t();
-        ui.add_space(10.0);
-        ui.label(RichText::new(running.label).strong());
-        let bar = match running.meter.per_mille() {
-            Some(per_mille) => {
-                let mut text = format!("{} %", per_mille / 10);
-                if let Some(rest) = form::remaining(running.started.elapsed().as_secs(), per_mille)
-                {
-                    text = format!("{text} · {} {}", form::duration(rest), t.left);
-                }
-                egui::ProgressBar::new(f32::from(per_mille) / 1000.0).text(text)
-            }
-            None if running.meter.done() > 0 => egui::ProgressBar::new(0.0)
-                .animate(true)
-                .text(format!("{} {}", running.meter.done(), t.frames)),
-            None => egui::ProgressBar::new(0.0).animate(true),
-        };
-        ui.add(bar);
-        if ui.button(t.cancel).clicked() {
-            running.meter.cancel();
-        }
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
-    }
+fn file_names(ui: &mut Ui, id: &str, paths: &[PathBuf]) {
+    let name = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        (name.to_string_lossy().into_owned(), String::new())
+    };
+    let lines: Vec<_> = paths.iter().map(name).collect();
+    parts::names(ui, id, &lines, SHOWN_NAMES / 2.0);
+}
 
-    fn outcome_view(&self, ui: &mut egui::Ui) {
-        let Some(outcome) = &self.outcome else { return };
-        let t = self.t();
-        ui.add_space(10.0);
-        egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            match outcome {
-                Outcome::Done { lines, warning, listing } => {
-                    ui.label(RichText::new(format!("✔ {}", t.done)).strong().color(ok_color(ui)));
-                    for line in lines {
-                        ui.label(line);
-                    }
-                    if let Some(warning) = warning {
-                        ui.label(RichText::new(warning).color(warn_color(ui)));
-                    }
-                    if !listing.is_empty() {
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            for entry in listing {
-                                ui.label(RichText::new(entry).monospace());
-                            }
-                        });
-                    }
-                }
-                Outcome::Failed(why) => {
-                    ui.label(
-                        RichText::new(format!("✖ {}", t.failed)).strong().color(bad_color(ui)),
-                    );
-                    ui.label(why);
-                }
-                Outcome::Stopped => {
-                    ui.label(RichText::new(t.stopped).color(warn_color(ui)));
-                }
-            }
-        });
+fn divide(middle: Rect, is_narrow: bool) -> (Rect, Rect) {
+    if is_narrow {
+        let height = (middle.height() * 0.36).clamp(120.0, 260.0);
+        let line = middle.top() + height;
+        (middle.with_max_y(line), middle.with_min_y(line))
+    } else {
+        let task = (middle.width() * 0.377).clamp(380.0, 560.0);
+        let line = (middle.right() - task).round();
+        (middle.with_max_x(line), middle.with_min_x(line))
     }
+}
+
+fn within<R>(ui: &mut Ui, name: &str, rect: Rect, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = Rect::from_min_max(rect.min, pos2(rect.right().max(rect.left()), rect.bottom()));
+    let builder =
+        UiBuilder::new().id_salt(name).max_rect(rect).layout(Layout::top_down(egui::Align::Min));
+    let mut inner = ui.new_child(builder);
+    inner.set_clip_rect(rect.expand(4.0).intersect(ui.clip_rect()));
+    show(&mut inner)
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.take_dropped(ui.ctx());
-        self.poll();
-        egui::Panel::top("header").show(ui, |ui| self.header(ui));
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let idle = self.running.is_none();
-                ui.add_enabled_ui(idle, |ui| match self.tab {
-                    Tab::Encode => self.encode_tab(ui),
-                    Tab::Decode => self.decode_tab(ui),
-                    Tab::Check => self.check_tab(ui),
-                    Tab::Download => self.download_tab(ui),
-                });
-                self.progress(ui);
-                self.outcome_view(ui);
-                ui.add_space(12.0);
-            });
-        });
-    }
-}
-
-/// Fonts that cover Vietnamese, which the built-in font does not, on each
-/// system. The first one found is put in front of the built-in fonts.
-const SYSTEM_FONTS: &[&str] = &[
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-    "/Library/Fonts/Arial.ttf",
-    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-];
-
-fn use_system_font(ctx: &egui::Context) {
-    let windows =
-        std::env::var_os("WINDIR").map(|dir| Path::new(&dir).join("Fonts").join("segoeui.ttf"));
-    let candidates = windows.into_iter().chain(SYSTEM_FONTS.iter().map(PathBuf::from));
-    let Some(bytes) = candidates.into_iter().find_map(|path| std::fs::read(path).ok()) else {
-        return;
-    };
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("system".to_owned(), Arc::new(egui::FontData::from_owned(bytes)));
-    fonts
-        .families
-        .entry(egui::FontFamily::Proportional)
-        .or_default()
-        .insert(0, "system".to_owned());
-    ctx.set_fonts(fonts);
-}
-
-fn healthy(lang: Lang, health: &Health, mut lines: Vec<String>) -> Outcome {
-    lines.push(texts::health(lang, health));
-    let warning = health.is_worn().then(|| texts::texts(lang).worn.to_owned());
-    Outcome::Done { lines, warning, listing: Vec::new() }
-}
-
-fn default_download() -> PathBuf {
-    let home =
-        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from);
-    let dir = home.map(|h| h.join("Downloads")).filter(|d| d.is_dir()).unwrap_or_default();
-    form::free_name(&dir.join("downloaded.mp4"))
-}
-
-fn video_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("Video", &["mp4", "mkv", "webm", "mov"])
-}
-
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).strong());
-}
-
-fn drop_zone(
-    ui: &mut egui::Ui,
-    hint: &str,
-    hovering: bool,
-    picked: &[PathBuf],
-    detail: Option<String>,
-) {
-    let stroke = if hovering {
-        egui::Stroke::new(2.0, ui.visuals().selection.bg_fill)
-    } else {
-        ui.visuals().widgets.noninteractive.bg_stroke
-    };
-    egui::Frame::group(ui.style()).stroke(stroke).inner_margin(16.0).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        if picked.is_empty() {
-            ui.vertical_centered(|ui| ui.label(RichText::new(hint).weak()));
-        } else {
-            for path in picked {
-                ui.label(RichText::new(path.display().to_string()).strong());
-            }
-            if let Some(detail) = detail {
-                ui.label(RichText::new(detail).weak());
-            }
-        }
-    });
-    ui.add_space(4.0);
-}
-
-fn path_field(
-    ui: &mut egui::Ui,
-    text: &mut String,
-    choose: &str,
-    pick: impl FnOnce() -> Option<PathBuf>,
-) {
-    ui.horizontal(|ui| {
-        let width = (ui.available_width() - 90.0).max(120.0);
-        ui.add(egui::TextEdit::singleline(text).desired_width(width));
-        if ui.button(choose).clicked()
-            && let Some(path) = pick()
-        {
-            *text = path.display().to_string();
-        }
-    });
-}
-
-fn secret_field(ui: &mut egui::Ui, text: &mut String, hint: &str) {
-    ui.add(egui::TextEdit::singleline(text).password(true).hint_text(hint).desired_width(260.0));
-}
-
-fn key_field(
-    ui: &mut egui::Ui,
-    key: &mut Option<PathBuf>,
-    label: &str,
-    choose: &str,
-    kinds: &[&str],
-) {
-    ui.horizontal(|ui| {
-        let shown = key.as_ref().map_or_else(|| label.to_owned(), |k| k.display().to_string());
-        ui.label(RichText::new(shown).weak());
-        if ui.button(choose).clicked() {
-            let mut dialog = rfd::FileDialog::new();
-            if !kinds.is_empty() {
-                dialog = dialog.add_filter(label, kinds);
-            }
-            if let Some(path) = dialog.pick_file() {
-                *key = Some(path);
-            }
-        }
-    });
-}
-
-/// The main button of a tab, enabled when the form is ready; says what is
-/// missing otherwise. True when clicked.
-fn start_button(
-    ui: &mut egui::Ui,
-    lang: Lang,
-    label: &str,
-    ready: Result<(), form::Missing>,
-) -> bool {
-    ui.add_space(12.0);
-    let button = egui::Button::new(RichText::new(label).strong()).min_size(egui::vec2(200.0, 34.0));
-    let clicked = ui.add_enabled(ready.is_ok(), button).clicked();
-    if let Err(missing) = ready {
-        ui.label(RichText::new(texts::missing(lang, missing)).weak());
-    }
-    clicked
-}
-
-fn sandbox_note(ui: &mut egui::Ui, t: &Texts) {
-    if cfg!(windows) {
-        ui.add_space(8.0);
-        ui.label(RichText::new(t.no_sandbox).weak().small());
-    }
-}
-
-fn ok_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(110, 200, 120)
-    } else {
-        Color32::from_rgb(30, 130, 60)
-    }
-}
-
-fn warn_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(230, 180, 80)
-    } else {
-        Color32::from_rgb(160, 100, 0)
-    }
-}
-
-fn bad_color(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(240, 110, 100)
-    } else {
-        Color32::from_rgb(180, 40, 30)
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
     }
 }

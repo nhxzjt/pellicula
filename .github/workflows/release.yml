@@ -49,7 +49,7 @@ jobs:
         run: |
           name="pellicula-$TAG-$TARGET"
           mkdir "$name"
-          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+          cp README.md LICENSE-MIT LICENSE-APACHE crates/pellicula-gui/assets/LICENSE-LeagueSpartan.txt "$name/"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/pellicula.exe" "target/$TARGET/release/pellicula-gui.exe" "$name/"
             7z a -bso0 "$name.zip" "$name"

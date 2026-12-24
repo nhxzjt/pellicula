@@ -44,6 +44,23 @@ is new and has to be asked for, because 0.6.1 and older cannot read it.
 - `fetch` takes the address of a plain video file too, and prefers any stream to AV1.
 - A container that Pellicula does not read is named as the reason.
 
+**A new app window**
+
+- It shows the real frame that is being written or read, and the whole video as a strip of
+  film: what was read, what was damaged and rebuilt, and what is lost. Pointing at the strip
+  or moving with the arrow keys tells the time in the video and the files that lie there.
+- *Get files back* shows the list of files and gives back all or only the ticked ones. For a
+  video of format 2 it reads only the part it needs. A result that is not everything says so
+  and names the damaged files.
+- *Make a video* says before it starts how long the video will be at most and about how
+  large, and can write format 2 (*Single files can be taken out later*).
+- *Keys* makes keys, copies the public half and shows it as a QR code.
+- A download can be stopped, and appears under its name only after it was checked.
+- Everything works from the keyboard and has a name for screen readers. A name in another
+  script, Japanese for example, is drawn with a font of the system.
+- If FFmpeg or yt-dlp is missing, the window says which task cannot work and shows the
+  command that installs it.
+
 **Less that can go wrong**
 
 - `decode` stops at the free space of the output folder unless `--max-size` says otherwise,

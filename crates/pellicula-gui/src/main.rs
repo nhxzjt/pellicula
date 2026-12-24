@@ -1,11 +1,19 @@
-//! Desktop app for Pellicula: the same jobs as the command line, with
-//! drag and drop, a progress bar and a cancel button.
-
-// No console window behind the app on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![allow(missing_docs)]
 
 mod app;
+mod back;
 mod form;
+mod gate;
+mod jobs;
+mod keyring;
+mod look;
+mod make;
+mod others;
+mod parts;
+mod strip;
+#[cfg(test)]
+mod tests;
 mod texts;
 
 use std::process::ExitCode;
@@ -14,7 +22,6 @@ use eframe::egui;
 use pellicula::sandbox;
 
 fn main() -> ExitCode {
-    // Confining FFmpeg starts this program again as a helper.
     if let Some(code) = sandbox::helper() {
         return code;
     }
@@ -22,13 +29,16 @@ fn main() -> ExitCode {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Pellicula")
-            .with_inner_size([620.0, 760.0])
-            .with_min_inner_size([480.0, 560.0])
+            .with_icon(look::icon())
+            .with_inner_size([1040.0, 700.0])
+            .with_min_inner_size([720.0, 540.0])
             .with_drag_and_drop(true),
         ..Default::default()
     };
-    match eframe::run_native("Pellicula", options, Box::new(|cc| Ok(Box::new(app::App::new(cc))))) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
-    }
+    let open = eframe::run_native(
+        "Pellicula",
+        options,
+        Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx)))),
+    );
+    if open.is_ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
