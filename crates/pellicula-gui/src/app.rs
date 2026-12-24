@@ -503,7 +503,7 @@ impl App {
             let output = PathBuf::from(self.download_out.trim());
             let (ffmpeg, yt_dlp, lang) = (self.ffmpeg.clone(), self.yt_dlp.clone(), self.lang);
             self.start(ui.ctx(), t.downloading, move |meter| {
-                if let Err(error) = ops::fetch(&yt_dlp, &url, &output, 1080) {
+                if let Err(error) = ops::fetch(&ffmpeg, &yt_dlp, &url, &output, 1080) {
                     return Outcome::from_error(&error);
                 }
                 match ops::verify(&ffmpeg, std::slice::from_ref(&output), meter) {

@@ -70,7 +70,8 @@ pub fn run(spec: &Spec<'_>) -> io::Result<u32> {
     }
     let handles =
         [spec.stdin.as_raw_handle(), spec.stdout.as_raw_handle(), spec.stderr.as_raw_handle()];
-    let folder = spec.program.parent().unwrap_or(spec.program);
+    let own_folder = spec.program.parent().unwrap_or(spec.program);
+    let folder = spec.write_dirs.first().map_or(own_folder, PathBuf::as_path);
     let limits = sys::Limits { network: spec.network, processes: spec.processes.max(1) };
     let code = sys::launch(
         container.profile(),

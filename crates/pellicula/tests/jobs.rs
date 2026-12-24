@@ -194,7 +194,9 @@ fn bad_settings_and_missing_inputs_are_refused_before_any_work() {
     let error = ops::encode(OsStr::new(FFMPEG), &job, encrypt(), &meter).unwrap_err();
     assert!(error.to_string().contains("positive"), "{error:#}");
 
-    let error = ops::fetch(OsStr::new("yt-dlp"), "https://example.com", &dir, 1080).unwrap_err();
+    let error =
+        ops::fetch(OsStr::new(FFMPEG), OsStr::new("yt-dlp"), "https://example.com", &dir, 1080)
+            .unwrap_err();
     assert!(error.to_string().contains("already exists"), "{error:#}");
     fs::remove_dir_all(&dir).unwrap();
 }

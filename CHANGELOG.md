@@ -16,6 +16,11 @@
   sentence. It ended the program at once; nothing wrong was written. Found by fuzzing.
 - `fetch` takes the address of a plain video file too, for a video kept on a file host. It used
   to answer that no format fits, because such an address says nothing about the height.
+- Videos in an MPEG transport stream are read. Some hosts, YouTube among them, may send one in
+  a file named `.mp4`, and Pellicula refused it with a sentence about the codec. `fetch` now asks
+  for the plain file first and packs a stream as MP4 without touching the picture; `decode`
+  reads one that was downloaded another way, from start to end, as it has no index to jump by.
+  A container that is not read is named as the reason.
 - A full disk is called a full disk: `encode` said that FFmpeg stopped accepting frames,
   and `decode` advised to raise a limit where only free space helps.
 - macOS: folders left behind by a run that was stopped are cleared again. Whether that run

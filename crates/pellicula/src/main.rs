@@ -403,7 +403,7 @@ fn run(command: Command, ffmpeg: &OsStr) -> Result<()> {
         }
         Command::Doctor { yt_dlp } => diagnose(&mut out, ffmpeg, &yt_dlp)?,
         Command::Fetch { url, output, height, yt_dlp } => {
-            ops::fetch(&yt_dlp, &url, &output, height)?;
+            ops::fetch(ffmpeg, &yt_dlp, &url, &output, height)?;
         }
         Command::Decode { inputs, output, open, max_size, only } => {
             decode(&mut out, ffmpeg, &inputs, &output, &open, max_size, &only, &meter)?;

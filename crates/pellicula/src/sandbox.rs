@@ -406,6 +406,7 @@ fn enter_here(rules: &Rules, command: &[OsString]) -> Result<std::process::ExitC
     if rules.net {
         // Names and certificates: resolv.conf, hosts, nsswitch.conf, ssl.
         places.push(PathBuf::from("/etc"));
+        places.extend(std::fs::canonicalize("/etc/resolv.conf"));
     }
     places.extend(program.parent().map(Path::to_owned));
     places

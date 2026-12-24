@@ -146,6 +146,9 @@ fn a_downloader_gets_one_folder_and_nothing_else_of_the_disk() {
     let (_, said) = probe_with(&dir, &extra, &[], &[], &["create", s(&inside)]);
     assert_eq!(said, "write done");
     assert_eq!(fs::read_to_string(&inside).unwrap(), "changed");
+    let (_, said) = probe_with(&dir, &extra, &[], &[], &["create", "here.txt"]);
+    assert_eq!(said, "write done");
+    assert!(room.join("here.txt").exists(), "the program does not start in its folder");
     let (_, said) = probe_with(&dir, &extra, &[], &[], &["read", s(&neighbour)]);
     assert!(said.starts_with("read failed"), "{said}");
     let outside = dir.0.join("made-outside.txt");

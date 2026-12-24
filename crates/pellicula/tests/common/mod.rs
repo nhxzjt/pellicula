@@ -40,7 +40,8 @@ pub(crate) fn pellicula(args: &[&str], dir: &Path) -> Output {
 
 pub(crate) fn ok(args: &[&str], dir: &Path) -> String {
     let out = pellicula(args, dir);
-    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{args:?}: {}: {said}", out.status);
     String::from_utf8(out.stdout).unwrap()
 }
 

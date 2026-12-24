@@ -240,7 +240,7 @@ a Python version of DvorakDwarf's idea.
 - The stored length is padded, so the exact size of your data is hidden.
 - Extraction refuses unsafe paths, never overwrites and never leaves the
   destination directory.
-- FFmpeg is limited to local files, MP4/MOV and Matroska/WebM, and H.264,
+- FFmpeg is limited to local files, MP4/MOV, Matroska/WebM and MPEG-TS, and H.264,
   HEVC, VP8, VP9 and AV1. On Linux (Landlock) and macOS (`sandbox-exec`) it
   also runs confined: it can read the one video it is given, write the one
   file it is asked to create, and use no network. `--sandbox require`

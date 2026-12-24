@@ -11,31 +11,52 @@ use std::process::Stdio;
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::sandbox;
+use crate::{ffmpeg, sandbox};
+
+const INSIDE: &str = "video.mp4";
 
 /// Arguments for one download: the video-only stream of the wanted height
 /// with the highest bitrate, or the closest below it, not AV1 if anything
 /// else is offered.
-fn arguments(url: &str, output: &Path, height: u16) -> Result<Vec<OsString>> {
+fn arguments(url: &str, height: u16) -> Result<Vec<OsString>> {
     ensure!(url.starts_with("https://"), "the address must start with https://");
     ensure!(
         !url.chars().any(|c| c.is_whitespace() || c.is_control()),
         "the address contains spaces or control characters"
     );
-    // `%` starts a field in yt-dlp's output template; double it to keep it literal.
-    let template = output.to_str().context("output path is not valid Unicode")?.replace('%', "%%");
     // Anything but AV1 first: in the survival matrix (docs/HOSTS.md) x264
     // and libvpx agreed with each other, while the two AV1 encoders tried
     // differed by a factor of two to four in the bitrate they needed. AV1 is
     // taken only when the host offers nothing else.
-    let format = format!(
-        "bv[height={height}][vcodec!^=av01]/bv[height<={height}][vcodec!^=av01]\
-         /bv[height={height}]/bv[height<={height}]/bv*[height<=?{height}]"
-    );
+    let wanted = [
+        format!("bv[height={height}][vcodec!^=av01]"),
+        format!("bv[height<={height}][vcodec!^=av01]"),
+        format!("bv[height={height}]"),
+        format!("bv[height<={height}]"),
+        format!("bv*[height<=?{height}]"),
+    ];
+    let format = wanted.map(|w| format!("{w}[protocol!*=m3u8]/{w}")).join("/");
     let fixed = ["--no-config", "--no-playlist", "--no-exec", "--format-sort", "br", "--format"];
     let mut args: Vec<OsString> = fixed.iter().map(OsString::from).collect();
-    args.extend([format.into(), "--output".into(), template.into(), "--".into(), url.into()]);
+    args.extend([format.into(), "--output".into(), INSIDE.into(), "--".into(), url.into()]);
     Ok(args)
+}
+
+fn is_transport_stream(video: &Path) -> bool {
+    const PACKET: usize = 188;
+    const SYNC: u8 = 0x47;
+    let mut start = [0u8; 3 * PACKET];
+    let read = std::fs::File::open(video).and_then(|mut file| file.read_exact(&mut start));
+    read.is_ok() && start.chunks(PACKET).all(|packet| packet[0] == SYNC)
+}
+
+fn seen_from_anywhere(program: &OsStr) -> Result<OsString> {
+    let path = Path::new(program);
+    if path.components().count() < 2 {
+        return Ok(program.to_owned());
+    }
+    let whole = std::path::absolute(path).context("cannot tell where the downloader is")?;
+    Ok(whole.into_os_string())
 }
 
 /// A folder made for one download, removed at the end whatever happened.
@@ -81,13 +102,21 @@ fn deno_folder() -> Option<PathBuf> {
 /// Download the video at `url` to `output`. yt-dlp, and the Deno it starts,
 /// run confined where the system allows: network yes, files only in a
 /// folder made for this download.
-pub(crate) fn fetch(program: &OsStr, url: &str, output: &Path, height: u16) -> Result<()> {
+pub(crate) fn fetch(
+    ffmpeg: &OsStr,
+    program: &OsStr,
+    url: &str,
+    output: &Path,
+    height: u16,
+) -> Result<()> {
+    ensure!(output.file_name().is_some(), "the output has no file name");
+    let arguments = arguments(url, height)?;
     let room = Workroom::beside(output)?;
-    let name = output.file_name().context("the output has no file name")?;
-    let inside = room.0.join(name);
+    let inside = room.0.join(INSIDE);
+    let program = seen_from_anywhere(program)?;
     let read_dirs: Vec<PathBuf> = deno_folder().into_iter().collect();
-    let mut cmd = sandbox::download_command(program, &room.0, &read_dirs)?;
-    cmd.args(arguments(url, &inside, height)?).stdin(Stdio::null());
+    let mut cmd = sandbox::download_command(&program, &room.0, &read_dirs)?;
+    cmd.args(arguments).current_dir(&room.0).stdin(Stdio::null());
     // Everything it writes, and the places it would look for settings, are
     // inside the folder: nothing of the user's is read or left behind.
     let tmp = room.0.join("tmp");
@@ -106,7 +135,7 @@ pub(crate) fn fetch(program: &OsStr, url: &str, output: &Path, height: u16) -> R
     let mut child = cmd.spawn().with_context(|| {
         format!(
             "cannot run {}; install yt-dlp or pass --yt-dlp <path>",
-            Path::new(program).display()
+            Path::new(&program).display()
         )
     })?;
     let mut said = String::new();
@@ -119,7 +148,11 @@ pub(crate) fn fetch(program: &OsStr, url: &str, output: &Path, height: u16) -> R
         bail!("yt-dlp failed ({status}) {last}");
     }
     ensure!(inside.is_file(), "yt-dlp reported success but wrote no file");
-    std::fs::rename(&inside, output).context("cannot move the downloaded video into place")?;
+    let packed = room.0.join("packed.mp4");
+    let is_packed = is_transport_stream(&inside)
+        && ffmpeg::transport_stream_to_mp4(ffmpeg, &inside, &packed).is_ok();
+    let whole = if is_packed { packed } else { inside };
+    std::fs::rename(whole, output).context("cannot move the downloaded video into place")?;
     Ok(())
 }
 
@@ -130,15 +163,15 @@ mod tests {
 
     #[test]
     fn the_address_is_always_the_last_argument_after_a_separator() {
-        let args =
-            arguments("https://example.com/watch?v=-oops", Path::new("50%.mp4"), 720).unwrap();
+        let args = arguments("https://example.com/watch?v=-oops", 720).unwrap();
         let text: Vec<&str> = args.iter().map(|a| a.to_str().unwrap()).collect();
         assert_eq!(text[text.len() - 2..], ["--", "https://example.com/watch?v=-oops"]);
-        assert!(text.contains(&concat!(
-            "bv[height=720][vcodec!^=av01]/bv[height<=720][vcodec!^=av01]",
-            "/bv[height=720]/bv[height<=720]/bv*[height<=?720]"
-        )));
-        assert!(text.contains(&"50%%.mp4"));
+        let asked = text[text.iter().position(|a| *a == "--format").unwrap() + 1];
+        let first = "bv[height=720][vcodec!^=av01]";
+        assert!(asked.starts_with(&format!("{first}[protocol!*=m3u8]/{first}/bv[height<=720]")));
+        assert!(asked.ends_with("/bv*[height<=?720]"));
+        let named = text.iter().position(|a| *a == "--output").unwrap() + 1;
+        assert_eq!(text[named], "video.mp4");
         assert_eq!(text[0], "--no-config");
     }
 
@@ -153,7 +186,37 @@ mod tests {
             "https://example.com/a\nb",
             "",
         ] {
-            assert!(arguments(bad, Path::new("o.mp4"), 1080).is_err(), "{bad:?} was accepted");
+            assert!(arguments(bad, 1080).is_err(), "{bad:?} was accepted");
         }
+    }
+
+    #[test]
+    fn a_downloaded_stream_becomes_an_mp4_that_ffmpeg_reads() {
+        let frozen = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/frozen/f2-16.mp4");
+        let dir = std::env::temp_dir().join(format!("pellicula-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (stream, whole) = (dir.join("stream.mp4"), dir.join("whole.mp4"));
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-i", frozen, "-c", "copy", "-f", "mpegts"])
+            .arg(&stream)
+            .status();
+        if made.is_ok_and(|status| status.success()) {
+            sandbox::set_mode(sandbox::Mode::Off);
+            assert!(is_transport_stream(&stream) && !is_transport_stream(Path::new(frozen)));
+            ffmpeg::transport_stream_to_mp4(OsStr::new("ffmpeg"), &stream, &whole).unwrap();
+            assert_eq!(&std::fs::read(&whole).unwrap()[4..8], b"ftyp");
+            assert!(crate::probe::timing(OsStr::new("ffmpeg"), &whole).is_some());
+            assert!(crate::probe::timing(OsStr::new("ffmpeg"), &stream).is_none());
+        } else {
+            assert!(std::env::var_os("PELLICULA_REQUIRE_FFMPEG").is_none(), "ffmpeg is required");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_downloader_given_by_a_path_is_found_from_every_folder() {
+        assert_eq!(seen_from_anywhere(OsStr::new("yt-dlp")).unwrap(), "yt-dlp");
+        let found = seen_from_anywhere(OsStr::new("tools/yt-dlp")).unwrap();
+        assert!(Path::new(&found).is_absolute() && Path::new(&found).ends_with("tools/yt-dlp"));
     }
 }

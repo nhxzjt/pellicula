@@ -5,6 +5,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::process::Stdio;
 
+use crate::ffmpeg::FORMATS;
 use crate::sandbox::{self, Grant};
 
 /// `ffprobe` next to the FFmpeg program in use.
@@ -25,7 +26,7 @@ pub(crate) fn frame_count(ffmpeg: &OsStr, input: &Path) -> Option<u64> {
     let mut url = OsString::from("file:");
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     cmd.args(["-v", "error", "-protocol_whitelist", "file"])
-        .args(["-format_whitelist", "mov,matroska", "-select_streams", "v:0"])
+        .args(["-format_whitelist", FORMATS, "-select_streams", "v:0"])
         .args(["-show_entries", "stream=nb_frames,avg_frame_rate:format=duration"])
         .args(["-of", "default=noprint_wrappers=1"])
         .arg(url)
@@ -45,8 +46,8 @@ pub(crate) fn timing(ffmpeg: &OsStr, input: &Path) -> Option<(f64, f64)> {
     let mut url = OsString::from("file:");
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     cmd.args(["-v", "error", "-protocol_whitelist", "file"])
-        .args(["-format_whitelist", "mov,matroska", "-select_streams", "v:0"])
-        .args(["-show_entries", "stream=avg_frame_rate,duration:format=duration"])
+        .args(["-format_whitelist", FORMATS, "-select_streams", "v:0"])
+        .args(["-show_entries", "stream=avg_frame_rate,duration:format=duration,format_name"])
         .args(["-of", "default=noprint_wrappers=1"])
         .arg(url)
         .stdin(Stdio::null())
@@ -67,7 +68,7 @@ pub(crate) fn time_of_frame(ffmpeg: &OsStr, input: &Path, index: u64) -> Option<
     url.push(std::path::absolute(input).unwrap_or_else(|_| input.to_owned()));
     // some packets more than the frames wanted: a frame shown early can come later in the file
     cmd.args(["-v", "error", "-protocol_whitelist", "file"])
-        .args(["-format_whitelist", "mov,matroska", "-select_streams", "v:0"])
+        .args(["-format_whitelist", FORMATS, "-select_streams", "v:0"])
         .args(["-show_entries", "packet=pts_time", "-of", "csv=p=0"])
         .arg("-read_intervals")
         .arg(format!("%+#{}", index.checked_add(32)?))
@@ -97,6 +98,10 @@ fn parse_timing(text: &str) -> Option<(f64, f64)> {
             .map(str::trim)
             .collect()
     };
+    let has_no_index = numbers("format_name").contains(&"mpegts");
+    if has_no_index {
+        return None;
+    }
     let (num, den) = numbers("avg_frame_rate").first()?.split_once('/')?;
     let fps = num.parse::<f64>().ok()? / den.parse::<f64>().ok()?.max(1.0);
     let duration = numbers("duration").iter().find_map(|d| d.parse::<f64>().ok())?;
@@ -133,6 +138,9 @@ mod tests {
         );
         assert_eq!(parse_timing("avg_frame_rate=0/0\nduration=N/A\n"), None);
         assert_eq!(parse_timing(""), None);
+        let stream = "avg_frame_rate=30/1\nduration=2.5\nformat_name=";
+        assert_eq!(parse_timing(&format!("{stream}mov,mp4,m4a,3gp,3g2,mj2")), Some((2.5, 30.0)));
+        assert_eq!(parse_timing(&format!("{stream}mpegts")), None);
     }
 
     #[test]

@@ -17,8 +17,8 @@ use pellicula_codec::FRAME_LEN;
 use crate::sandbox::{self, Grant};
 
 const SIZE: &str = "1920x1080";
-/// Containers the decoder may open: MP4/MOV and Matroska/WebM.
-const FORMATS: &str = "mov,matroska";
+/// Containers the decoder may open: MP4/MOV, Matroska/WebM and MPEG-TS.
+pub(crate) const FORMATS: &str = "mov,matroska,mpegts";
 /// Video codecs and decoders FFmpeg may use. The whitelist is checked against
 /// the names of decoders as well as codecs, and the one that reads AV1 in
 /// software is `libdav1d` (or `libaom-av1`), not `av1`, which only does
@@ -28,7 +28,9 @@ pub(crate) const CODECS: &str = "h264,hevc,vp8,vp9,av1,libdav1d,libaom-av1";
 /// Said when FFmpeg refuses a codec or cannot open its decoder.
 fn explain(said: &str) -> Option<&'static str> {
     let lower = said.to_ascii_lowercase();
-    if lower.contains("not on whitelist") || lower.contains("error while opening decoder") {
+    if lower.contains("format not on whitelist") {
+        Some("the file is not an MP4, MOV, MKV, WebM or TS video, and no other kind is opened")
+    } else if lower.contains("not on whitelist") || lower.contains("error while opening decoder") {
         Some(
             "this FFmpeg cannot decode the video's codec; for AV1 it needs libdav1d or libaom \
              (`pellicula doctor` shows which decoders it has)",
@@ -85,6 +87,20 @@ fn stopped(output: &Path) -> String {
     } else {
         "FFmpeg stopped accepting frames".to_owned()
     }
+}
+
+pub(crate) fn transport_stream_to_mp4(program: &OsStr, stream: &Path, output: &Path) -> Result<()> {
+    let source = std::fs::File::open(stream).context("cannot open the downloaded video")?;
+    std::fs::File::create(output).with_context(|| format!("cannot create {}", output.display()))?;
+    let (mut cmd, _hold) = base(program, &Grant::Write(output))?;
+    cmd.args(["-y", "-protocol_whitelist", "pipe", "-format_whitelist", "mpegts"])
+        .args(["-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-c", "copy"])
+        .args(["-movflags", "+faststart", "-f", "mp4"])
+        .arg(file_url(output))
+        .stdin(source)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    finish(&mut spawn(cmd, program)?, "packing the downloaded video as MP4")
 }
 
 /// Encodes luma frames into an MP4 file.

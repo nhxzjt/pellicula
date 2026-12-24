@@ -762,9 +762,9 @@ pub fn verify(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Healt
 /// # Errors
 ///
 /// When `output` exists, the address is refused or yt-dlp fails.
-pub fn fetch(yt_dlp: &OsStr, url: &str, output: &Path, height: u16) -> Result<()> {
+pub fn fetch(ffmpeg: &OsStr, yt_dlp: &OsStr, url: &str, output: &Path, height: u16) -> Result<()> {
     ensure!(!output.exists(), "{} already exists", output.display());
-    crate::fetch::fetch(yt_dlp, url, output, height)
+    crate::fetch::fetch(ffmpeg, yt_dlp, url, output, height)
 }
 
 /// Mark failures that come from the stored stream, not from this machine.

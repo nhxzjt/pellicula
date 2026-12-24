@@ -365,7 +365,7 @@ impl<'a> Wizard<'a> {
         let output = self.ask_new(self.tr("Save it as", "Lưu thành"), &suggested, false)?;
         let downloading = self.tr("Downloading...", "Đang tải về...");
         self.say(downloading)?;
-        ops::fetch(&self.yt_dlp, &url, &output, 1080)?;
+        ops::fetch(&self.ffmpeg, &self.yt_dlp, &url, &output, 1080)?;
         let checking = self.tr("Downloaded. Checking it:", "Đã tải về. Đang kiểm tra:");
         self.say(checking)?;
         self.check(&[output])
