@@ -113,3 +113,19 @@ fn a_video_made_by_0_6_1_opens_with_a_passphrase_and_with_a_key() {
 fn a_0_6_1_video_re_encoded_to_av1_by_libaom_opens() {
     opens_saying("v061-av1.mp4", &["-P", "passphrase.txt"], "frozen-061-av1", "hello from 0.6.1\n");
 }
+
+const FORMAT_2: &str = "hello from format 2\n";
+
+#[test]
+fn a_format_2_video_of_every_cell_size_opens() {
+    for cell in ["16", "8", "4"] {
+        let video = format!("f2-{cell}.mp4");
+        opens_saying(&video, &["-P", "passphrase.txt"], &format!("frozen-f2-{cell}"), FORMAT_2);
+    }
+}
+
+#[test]
+fn a_format_2_video_locked_to_a_key_of_either_kind_opens() {
+    opens_saying("f2-key.mp4", &["-i", "key.txt"], "frozen-f2-key", FORMAT_2);
+    opens_saying("f2-key-pq.mp4", &["-i", "f2-key-pq.txt"], "frozen-f2-key-pq", FORMAT_2);
+}
