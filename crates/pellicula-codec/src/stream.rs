@@ -320,6 +320,7 @@ struct Locked {
 
 struct Group {
     frames: Vec<Option<Vec<u8>>>,
+    seen: Vec<Option<u64>>,
     /// `Some` when this is the final group.
     stream_len: Option<u64>,
 }
@@ -328,6 +329,34 @@ struct Pending {
     header: Header,
     threshold: f32,
     sum: Accumulator,
+    at: u64,
+}
+
+#[allow(missing_docs)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub at: u64,
+    pub missing: u64,
+    pub is_lost: bool,
+}
+
+fn gaps_in(seen: &[Option<u64>], is_lost: bool) -> Vec<Gap> {
+    let first = seen.iter().flatten().next().copied().unwrap_or(0);
+    let mut before = None;
+    let mut gaps: Vec<Gap> = Vec::new();
+    for slot in seen {
+        match (slot, gaps.last_mut()) {
+            (Some(at), _) => before = Some(*at),
+            (None, Some(gap)) if Some(gap.at) == before.map_or(Some(first), |b| Some(b + 1)) => {
+                gap.missing += 1;
+            }
+            (None, _) => {
+                let at = before.map_or(first, |b| b + 1);
+                gaps.push(Gap { at, missing: 1, is_lost });
+            }
+        }
+    }
+    gaps
 }
 
 /// Takes luma frames in display order and writes the stream they carry.
@@ -341,6 +370,8 @@ pub struct StreamDecoder<W> {
     next_group: u32,
     finished: bool,
     stats: DecodeStats,
+    gaps: Vec<Gap>,
+    last_placed: u64,
 }
 
 impl<W: Write> StreamDecoder<W> {
@@ -355,7 +386,14 @@ impl<W: Write> StreamDecoder<W> {
             next_group: 0,
             finished: false,
             stats: DecodeStats::default(),
+            gaps: Vec::new(),
+            last_placed: 0,
         }
+    }
+
+    #[allow(missing_docs)]
+    pub fn take_gaps(&mut self) -> Vec<Gap> {
+        std::mem::take(&mut self.gaps)
     }
 
     /// The output, for callers that drain it between frames.
@@ -387,7 +425,8 @@ impl<W: Write> StreamDecoder<W> {
         match &mut self.pending {
             Some(pending) if pending.header == header => pending.sum.add(luma),
             _ => {
-                let next = Pending { header, threshold, sum: Accumulator::new(luma) };
+                let at = self.stats.video_frames - 1;
+                let next = Pending { header, threshold, sum: Accumulator::new(luma), at };
                 self.waiting.extend(self.pending.replace(next));
                 if self.waiting.len() >= workers() {
                     self.read_waiting()?;
@@ -404,6 +443,12 @@ impl<W: Write> StreamDecoder<W> {
     /// [`DecodeError::NoStream`] if nothing was found, [`DecodeError::Truncated`]
     /// if the stream's end is missing, or any error of [`Self::push_frame`].
     pub fn finish(mut self) -> Result<(W, DecodeStats), DecodeError> {
+        self.close()?;
+        Ok((self.out, self.stats))
+    }
+
+    #[allow(missing_docs, clippy::missing_errors_doc)]
+    pub fn close(&mut self) -> Result<(), DecodeError> {
         self.waiting.extend(self.pending.take());
         self.read_waiting()?;
         if self.locked.is_none() {
@@ -416,7 +461,7 @@ impl<W: Write> StreamDecoder<W> {
             }
         }
         self.out.flush()?;
-        Ok((self.out, self.stats))
+        Ok(())
     }
 
     /// Lock onto the first readable stream; afterwards accept only its frames.
@@ -454,13 +499,18 @@ impl<W: Write> StreamDecoder<W> {
         });
         for (frame, body) in waiting.iter().zip(bodies) {
             if let Some(body) = body {
-                self.place(frame.header, body.ok())?;
+                self.place(frame.header, body.ok(), frame.at)?;
             }
         }
         Ok(())
     }
 
-    fn place(&mut self, header: Header, payload: Option<Vec<u8>>) -> Result<(), DecodeError> {
+    fn place(
+        &mut self,
+        header: Header,
+        payload: Option<Vec<u8>>,
+        at: u64,
+    ) -> Result<(), DecodeError> {
         let Some(locked) = &self.locked else { return Ok(()) };
         let group_index = header.group_index();
         if self.finished || group_index < self.next_group {
@@ -481,6 +531,7 @@ impl<W: Write> StreamDecoder<W> {
         }
         let group = self.group.get_or_insert_with(|| Group {
             frames: vec![None; group_len],
+            seen: vec![None; group_len],
             stream_len: header.stream_len,
         });
         if group.stream_len != header.stream_len {
@@ -492,6 +543,8 @@ impl<W: Write> StreamDecoder<W> {
         if let Some(slot) = group.frames.get_mut(index) {
             if slot.is_none() {
                 *slot = Some(payload);
+                group.seen[index] = Some(at);
+                self.last_placed = at;
                 self.stats.good_frames += 1;
             }
         }
@@ -506,10 +559,14 @@ impl<W: Write> StreamDecoder<W> {
         let parity = usize::from(locked.group_parity);
         let full = usize::from(locked.group_data);
         let lost = |cause| DecodeError::GroupLost { group: index, cause };
-        let mut group = self
-            .group
-            .take()
-            .ok_or_else(|| lost(GroupError::TooManyMissing { missing: full + parity, parity }))?;
+        let Some(mut group) = self.group.take() else {
+            self.gaps.push(Gap {
+                at: self.last_placed,
+                missing: u64::try_from(full + parity).unwrap_or(u64::MAX),
+                is_lost: true,
+            });
+            return Err(lost(GroupError::TooManyMissing { missing: full + parity, parity }));
+        };
 
         // Bytes of this group to write, and how many data frames hold them.
         let (wanted, data) = match group.stream_len {
@@ -528,6 +585,9 @@ impl<W: Write> StreamDecoder<W> {
 
         let missing = group.frames.iter().filter(|f| f.is_none()).count();
         let missing_data = group.frames.iter().take(data).filter(|f| f.is_none()).count();
+        if missing > 0 {
+            self.gaps.extend(gaps_in(&group.seen[..data + parity], missing > parity));
+        }
         group::rebuild(&mut group.frames, data, frame_len).map_err(lost)?;
         self.stats.rebuilt_frames += u64::try_from(missing_data).unwrap_or(u64::MAX);
         self.stats.worst_group_missing =

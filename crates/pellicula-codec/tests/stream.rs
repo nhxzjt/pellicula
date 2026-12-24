@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::cast_possible_truncation, clippy::as_conversions)]
 
 use pellicula_codec::{
-    DecodeError, DecodeStats, EncodeParams, FRAME_LEN, Layout, StreamDecoder, StreamEncoder,
+    DecodeError, DecodeStats, EncodeParams, FRAME_LEN, Gap, Layout, StreamDecoder, StreamEncoder,
 };
 
 const DATA: usize = 4;
@@ -305,4 +305,34 @@ fn damaged_frames_never_panic_or_hang_and_never_return_wrong_bytes() {
         }
     }
     assert!(started.elapsed() < std::time::Duration::from_secs(120), "{:?}", started.elapsed());
+}
+
+#[test]
+fn gaps_say_where_in_the_video_frames_are_missing_and_whether_they_came_back() {
+    let data = bytes(3 * DATA * payload_len(), 11);
+    let mut frames = encode(&data, 1);
+    frames.remove(GROUP + 2);
+    frames[1] = vec![0; FRAME_LEN];
+    let mut decoder = StreamDecoder::new(Vec::new());
+    let mut gaps = Vec::new();
+    for frame in &frames {
+        decoder.push_frame(frame).unwrap();
+        gaps.extend(decoder.take_gaps());
+    }
+    decoder.close().unwrap();
+    gaps.extend(decoder.take_gaps());
+    let at = u64::try_from(GROUP + 2).unwrap();
+    assert_eq!(
+        gaps,
+        [Gap { at: 1, missing: 1, is_lost: false }, Gap { at, missing: 1, is_lost: false }]
+    );
+    assert_eq!(decoder.finish().unwrap().0, data);
+
+    let mut frames = encode(&data, 1);
+    frames.drain(1..4);
+    let mut decoder = StreamDecoder::new(Vec::new());
+    let ended =
+        frames.iter().try_for_each(|f| decoder.push_frame(f)).and_then(|()| decoder.close());
+    assert!(matches!(ended, Err(DecodeError::GroupLost { group: 0, .. })));
+    assert_eq!(decoder.take_gaps(), [Gap { at: 1, missing: 3, is_lost: true }]);
 }

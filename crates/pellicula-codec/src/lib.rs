@@ -17,9 +17,10 @@ mod seek2;
 mod stream;
 
 pub use modem::{FRAME_LEN, render};
-pub use pellicula_format::{Layout, header2::Header2};
+pub use pellicula_format::{Layout, header2::Header2, layout2::Plan as Plan2};
 pub use stream::{
-    DecodeError, DecodeStats, EncodeError, EncodeParams, StreamDecoder, StreamEncoder, stream_id_of,
+    DecodeError, DecodeStats, EncodeError, EncodeParams, Gap, StreamDecoder, StreamEncoder,
+    stream_id_of,
 };
 
 pub use encode2::{COPY_PARITY, Encode2Error, Encoder2, MAX_AGE_HEADER, Params2, age_header_len};
