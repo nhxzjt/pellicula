@@ -211,7 +211,7 @@ fn draw(
         let sealing = scope.spawn(move || -> Result<Summary> {
             let sealed = encryptor.wrap_output(sealed_out)?;
             let mut packed = FrameEncoder::new(Counting::new(sealed));
-            let summary = pellicula_archive::pack(input, Metered { inner: &mut packed, meter })?;
+            let summary = pellicula_archive::pack(input, Metered::new(&mut packed, meter))?;
             packed.finish()?.pad()?.finish()?.close();
             Ok(summary)
         });
@@ -303,7 +303,7 @@ fn draw2(
             pellicula_archive::container2::write(
                 &plan,
                 stream_id,
-                Metered { inner: &mut sealed, meter },
+                Metered::new(&mut sealed, meter),
             )
             .map_err(explain)?;
             sealed.finish()?.close();
@@ -396,11 +396,21 @@ pub fn look(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Option<
 struct Metered<'a, W> {
     inner: W,
     meter: &'a Meter,
+    closed: bool,
+}
+
+impl<'a, W> Metered<'a, W> {
+    fn new(inner: W, meter: &'a Meter) -> Self {
+        Self { inner, meter, closed: false }
+    }
 }
 
 impl<W: Write> Write for Metered<'_, W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.inner.write(buf)?;
+        if self.closed {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let n = self.inner.write(buf).inspect_err(|_| self.closed = true)?;
         self.meter.add(u64::try_from(n).unwrap_or(u64::MAX));
         Ok(n)
     }
@@ -549,7 +559,13 @@ pub fn into_place(output: &Path, work: impl FnOnce(&Path) -> Result<()>) -> Resu
 
 /// Best-effort removal of a file or directory tree.
 fn remove(path: &Path) {
-    let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+    for _ in 0..20 {
+        let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
+        if fs::symlink_metadata(path).is_err() {
+            return;
+        }
+        thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn has_io_kind(error: &anyhow::Error, kind: io::ErrorKind) -> bool {
@@ -958,5 +974,60 @@ mod tests {
         };
         assert!(!health(16).is_worn());
         assert!(health(17).is_worn());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_half_file_that_is_still_open_is_removed_when_it_is_let_go() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let path = std::env::temp_dir().join(format!("pellicula-held-{}", std::process::id()));
+        let held =
+            fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&path).unwrap();
+        let letting_go = thread::spawn(move || {
+            thread::sleep(std::time::Duration::from_millis(400));
+            drop(held);
+        });
+        remove(&path);
+        letting_go.join().unwrap();
+        assert!(!path.exists());
+    }
+
+    struct Stops {
+        after: usize,
+    }
+
+    impl Write for Stops {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.after == 0 {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            let n = buf.len().min(self.after);
+            self.after -= n;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn nothing_is_packed_after_the_way_out_has_closed() {
+        let file = std::env::temp_dir().join(format!("pellicula-stops-{}", std::process::id()));
+        let mut state = 88_172_645_463_325_252_u64;
+        let bytes = std::iter::repeat_with(|| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()
+        });
+        fs::write(&file, bytes.take(100_000).flatten().collect::<Vec<u8>>()).unwrap();
+        let meter = Meter::default();
+        for after in (0..700_000).step_by(35_000) {
+            let mut packed = FrameEncoder::new(Stops { after });
+            let out = Metered::new(&mut packed, &meter);
+            assert!(pellicula_archive::pack(&file, out).is_err(), "closed after {after} bytes");
+        }
+        let _ = fs::remove_file(&file);
     }
 }
