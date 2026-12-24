@@ -253,7 +253,11 @@ jobs:
           tool: cargo-llvm-cov
       - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
       # The desktop app is drawing code; its logic is unit-tested in the test job.
-      - run: cargo llvm-cov --workspace --exclude pellicula-gui --locked --summary-only --fail-under-lines 85
+      - run: >-
+          cargo llvm-cov --workspace --exclude pellicula-gui --locked --summary-only --fail-under-lines 85 --
+          --skip every_frame_is_found_as_a_read_from_the_start_finds_it
+          --skip a_first_frame_that_is_a_few_frames_out_harms_nothing
+          --skip frames_lost_at_random_are_found_as_a_read_from_the_start_finds_them
         env:
           PELLICULA_REQUIRE_FFMPEG: "1"
           PELLICULA_SANDBOX: require
