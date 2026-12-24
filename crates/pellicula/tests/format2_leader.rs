@@ -234,6 +234,8 @@ fn the_description_survives_what_a_video_site_does() {
     decoded_equals(&s.0, &["p720-1500.mp4"], "site-out", &files, &[]);
 }
 
+const DESCRIPTION_FRAMES: u64 = 250;
+
 /// The number in "N video frames" of a program's output.
 fn frames_said(text: &str) -> u64 {
     text.split_whitespace()
@@ -244,10 +246,10 @@ fn frames_said(text: &str) -> u64 {
 }
 
 /// The leader must not cost a reader that jumps: `list` and `--only` read about as many video
-/// frames of a video with the leader as of the same files without it (a few dozen more at most,
-/// from looking for the end of the leader), while the whole video has hundreds more.
+/// frames of a video with the leader as of the same files without it (the description, read
+/// through once, and no more), while the whole video has hundreds more.
 #[test]
-fn the_leader_costs_a_reader_that_jumps_only_a_few_frames() {
+fn the_leader_costs_a_reader_that_jumps_no_more_than_its_description() {
     if !have_ffmpeg() {
         return;
     }
@@ -278,8 +280,14 @@ fn the_leader_costs_a_reader_that_jumps_only_a_few_frames() {
     let ((whole_with, list_with, only_with), (whole_without, list_without, only_without)) =
         (seen[0], seen[1]);
     assert!(whole_with >= whole_without + 500, "the leader is not in the whole read");
-    assert!(list_with <= list_without + 100, "list reads {list_with} against {list_without}");
-    assert!(only_with <= only_without + 100, "--only reads {only_with} against {only_without}");
+    assert!(
+        list_with <= list_without + DESCRIPTION_FRAMES,
+        "list reads {list_with} against {list_without}"
+    );
+    assert!(
+        only_with <= only_without + DESCRIPTION_FRAMES,
+        "--only reads {only_with} against {only_without}"
+    );
 }
 
 /// Every volume repeats the leader, so that any one of them can be understood alone, and a set

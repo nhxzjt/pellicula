@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Windows: FFmpeg installed with Chocolatey or Scoop works. Both put a small launcher on
+  the PATH that starts the real program, and the confined FFmpeg may not start another
+  one; Pellicula now reads from the launcher where the real program is and confines that.
+- Windows: the confined FFmpeg starts faster and leaves nothing behind. Every start used
+  to make a container of its own, and one that was stopped early stayed on the PC with its
+  right on FFmpeg's folder. One container now serves a whole run and is removed after it,
+  also when Pellicula is stopped from outside.
+- Format 2: `list`, `verify` and `decode` find the first data frame in one read instead of
+  in steps of four frames. `list` of a 300 KB album on one PC: 6.4 s, before both changes
+  31.5 s.
+- macOS: folders left behind by a run that was stopped are cleared again. Whether that run
+  still exists is asked of `ps`.
 - Format 2: `encode --format 2 --volume-minutes N` now writes numbered volumes
   (`name.001.mp4`, ...). `decode`, `list`, `verify` and `decode --only` take the
   volumes in any order and under any name: the numbers inside decide. A missing
@@ -12,7 +24,10 @@
   are taken from the second, so two damaged copies together can make a good one.
   A stray video is set aside, and volumes of two different
   encodes (even of the same files) are refused with a sentence that names which
-  files belong to which set.
+  files belong to which set. One case is different: when the volume before the last
+  is missing and the encrypted piece that holds the table begins in it, the names of
+  the files in it are gone as well; the program says so, and `list` no longer calls
+  that a writing error.
 
 - Format 2: every video (and every volume) now begins with three still pictures
   that tell a person what the video is, how to get the files back and how to read
@@ -22,8 +37,9 @@
   the video grew from 3.80 MB to 4.94 MB and encoding took 1.7 s longer; the leader adds about 1.2 MB
   whatever the size (a random 20 MB file at `safe`: 114.9 MB without the leader, 116.1 MB with the
   25 seconds of cards and the description; `encode --no-leader` against the default).
-  `list` and `decode --only` jump over the leader and read 72 and 54 video frames
-  more than without it (426 against 354, 311 against 257); a full decode reads 897 more.
+  `list` and `decode --only` jump over the pictures and read the description through once, 195
+  video frames more than without the leader (309 against 114 for the small album of the tests);
+  a full decode reads the whole leader.
   A cut that removes the leader, part of it, or ends inside it loses nothing else.
   The description says in plain words how many groups a stream shorter than one superblock has and what the
   length of an `extra` field counts (still revision 1: no video has been released with the text).

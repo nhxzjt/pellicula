@@ -99,6 +99,16 @@ fn assert_all_back(run: &Run, files: &[(String, Vec<u8>)], label: &str) {
 /// What is written is exact; every other file is named; the last line and the exit status say
 /// that the result is partial. Returns the names of the damaged files.
 fn assert_partial(run: &Run, files: &[(String, Vec<u8>)], label: &str) -> Vec<String> {
+    let (damaged, unnamed) = assert_partial_or_unnamed(run, files, label);
+    assert!(unnamed.is_empty(), "{label}: neither written nor named: {unnamed:?}: {}", run.err);
+    damaged
+}
+
+fn assert_partial_or_unnamed(
+    run: &Run,
+    files: &[(String, Vec<u8>)],
+    label: &str,
+) -> (Vec<String>, Vec<String>) {
     assert_eq!(run.code, Some(1), "{label}: {}", run.err);
     let last = run.err.trim_end().lines().last().unwrap_or("");
     assert!(last.contains("not everything came back"), "{label}: last line: {last}");
@@ -112,11 +122,46 @@ fn assert_partial(run: &Run, files: &[(String, Vec<u8>)], label: &str) -> Vec<St
         .filter_map(|l| l.strip_prefix("damaged, not written: album/"))
         .map(|l| l.split(" (").next().unwrap().to_owned())
         .collect();
+    let mut unnamed = Vec::new();
     for (name, _) in files {
         let written = run.written.iter().any(|(p, _)| p == name);
-        assert!(written != damaged.contains(name), "{label}: {name} is both or neither");
+        assert!(!(written && damaged.contains(name)), "{label}: {name} is both");
+        if !written && !damaged.contains(name) {
+            unnamed.push(name.clone());
+        }
     }
-    damaged
+    (damaged, unnamed)
+}
+
+fn stored_order(videos: &[&str], dir: &Path) -> Vec<String> {
+    let listed = pellicula(&[&["list"][..], videos, &["-P", "pw.txt"][..]].concat(), dir);
+    assert!(listed.status.success());
+    String::from_utf8_lossy(&listed.stdout)
+        .lines()
+        .filter_map(|l| l.split_once("album/").map(|(_, name)| name.trim_end().to_owned()))
+        .filter(|name| !name.is_empty() && !name.ends_with('/'))
+        .collect()
+}
+
+fn assert_only_the_names_after_the_loss_are_gone(
+    s: &Scratch,
+    rest: &[&str],
+    order: &[String],
+    unnamed: &[String],
+    run: &Run,
+    label: &str,
+) {
+    assert!(run.err.contains("cannot be named"), "{label}: not said: {}", run.err);
+    let first = order.iter().position(|n| unnamed.contains(n)).unwrap();
+    assert!(order[first..].iter().all(|n| unnamed.contains(n)), "{label}: {unnamed:?}");
+    let listed = pellicula(&[&["list"][..], rest, &["-P", "pw.txt"][..]].concat(), &s.0);
+    let (shown, said) =
+        (String::from_utf8_lossy(&listed.stdout), String::from_utf8_lossy(&listed.stderr));
+    assert_eq!(listed.status.code(), Some(1), "{label}: {said}");
+    assert!(said.contains("files after the last one listed cannot be named"), "{label}: {said}");
+    for name in &order[..first] {
+        assert!(shown.contains(name.as_str()), "{label}: list misses {name}: {shown}");
+    }
 }
 
 type Files = Vec<(String, Vec<u8>)>;
@@ -209,6 +254,9 @@ fn one_volume_missing(all: bool) {
         return;
     }
     let (s, files, vols) = set(if all { "f2-vol-missing-all" } else { "f2-vol-missing" });
+    let every: Vec<&str> = vols.iter().map(String::as_str).collect();
+    let order = stored_order(&every, &s.0);
+    assert_eq!(order.len(), files.len(), "{order:?}");
     for gone in 0..vols.len() - 1 {
         if !all && gone != 0 && gone != vols.len() / 2 {
             continue;
@@ -217,9 +265,16 @@ fn one_volume_missing(all: bool) {
             vols.iter().enumerate().filter(|&(i, _)| i != gone).map(|(_, n)| n.as_str()).collect();
         let label = format!("volume {} missing", gone + 1);
         let run = decode(&s.0, &rest, &format!("out-{gone}"), &[]);
-        let damaged = assert_partial(&run, &files, &label);
+        let (damaged, unnamed) = assert_partial_or_unnamed(&run, &files, &label);
         assert!(!damaged.is_empty(), "{label}: a volume of data was missing and no file is hit");
         assert!(!run.written.is_empty(), "{label}: nothing at all came back");
+        if !unnamed.is_empty() {
+            assert_eq!(gone + 2, vols.len(), "{label}: the table is not near this volume");
+            assert_only_the_names_after_the_loss_are_gone(
+                &s, &rest, &order, &unnamed, &run, &label,
+            );
+            continue;
+        }
         let said = format!("note: volume {} is missing", gone + 1);
         assert!(run.err.contains(&said), "{label}: no sentence for it: {}", run.err);
         let where_ = format!("in volume {}, which is missing", gone + 1);

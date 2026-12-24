@@ -97,7 +97,7 @@ pub(crate) use crate::keeper::Hold;
 
 #[cfg(not(windows))]
 #[derive(Default)]
-pub(crate) struct Hold;
+pub(crate) struct Hold {}
 
 /// A command that runs the downloader `program` (yt-dlp, and the Deno it
 /// starts) confined: it may use the network, write only inside `folder`,
@@ -325,7 +325,7 @@ fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<(Comman
     const TOOL: &str = "/usr/bin/sandbox-exec";
     if !Path::new(TOOL).is_file() {
         anyhow::ensure!(!require, "{TOOL} is missing, so FFmpeg cannot be confined");
-        return Ok((Command::new(program), Hold));
+        return Ok((Command::new(program), Hold::default()));
     }
     let quoted = |path: &Path| -> Result<String> {
         let real = std::fs::canonicalize(path)
@@ -348,7 +348,7 @@ fn confined(program: &OsStr, grant: &Grant<'_>, require: bool) -> Result<(Comman
     profile.push_str(&rule);
     let mut cmd = Command::new(TOOL);
     cmd.arg("-p").arg(profile).arg(program);
-    Ok((cmd, Hold))
+    Ok((cmd, Hold::default()))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -356,7 +356,7 @@ fn confined(program: &OsStr, _grant: &Grant<'_>, require: bool) -> Result<(Comma
     if require {
         bail!("this system offers no way to confine FFmpeg; run without --sandbox require");
     }
-    Ok((Command::new(program), Hold))
+    Ok((Command::new(program), Hold::default()))
 }
 
 /// Run `command` confined and exit with its status. This is what the hidden

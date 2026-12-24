@@ -120,11 +120,52 @@ pub(crate) fn cards_end() -> f64 {
 }
 /// Video frames looked at in one place when searching for the end of the leader.
 const SAMPLE: usize = 4;
+const STEPS_TO_SETTLE: usize = 10;
+const SETTLED: f64 = 0.15;
+const ENOUGH_FOR_A_RATE: u64 = 10;
 
 /// What the frames of `path` from `start` seconds on begin with.
 fn glimpse_at(ffmpeg: &OsStr, path: &Path, start: f64, meter: &Meter) -> Option<Glimpse> {
     let video = VideoReader::open_at(ffmpeg, path, start).ok()?;
     Some(glimpse(Frames::new(video, Some(meter)).take(SAMPLE)))
+}
+
+#[allow(clippy::cast_precision_loss, clippy::as_conversions)]
+fn read_on(
+    ffmpeg: &OsStr,
+    path: &Path,
+    meter: &Meter,
+    fps: f64,
+    from: f64,
+) -> Option<(Head, Option<f64>)> {
+    let head_after = |start: f64| {
+        let video = VideoReader::open_at(ffmpeg, path, start).ok()?;
+        probe_head(Frames::new(video, Some(meter)).take(HEAD_FRAMES))
+    };
+    let first = head_after(from)?;
+    let (mut start, mut frames) = (from, first.index);
+    let (mut too_late, mut rate) = (None::<f64>, fps);
+    for _ in 0..STEPS_TO_SETTLE {
+        let seconds = frames as f64 / rate;
+        if seconds <= SETTLED {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let skipped = (start * fps).round() as u64;
+            return Some((Head { index: frames + skipped, ..first }, Some(start + seconds)));
+        }
+        let guess = start + seconds - SETTLED * 0.7;
+        let next = too_late.filter(|&end| guess >= end).map_or(guess, |end| start.midpoint(end));
+        let again = head_after(next)?;
+        if again.index == 0 || again.header.sequence != first.header.sequence {
+            too_late = Some(next);
+        } else {
+            let passed = frames.saturating_sub(again.index);
+            if passed >= ENOUGH_FOR_A_RATE {
+                rate = passed as f64 / (next - start);
+            }
+            (start, frames) = (next, again.index);
+        }
+    }
+    None
 }
 
 /// The first body frame of a video, without reading the leader: a few frames at a few places
@@ -154,6 +195,7 @@ pub(crate) fn find_head(ffmpeg: &OsStr, path: &Path, meter: &Meter) -> Option<(H
         return from_start();
     }
     let (mut lo, mut hi, mut at) = (0.0f64, None::<f64>, cards_end().min(duration / 2.0));
+    let (mut tried, mut stride) = (false, 0.25f64);
     for _ in 0..40 {
         if hi.is_some_and(|h| h - lo <= 1.0) {
             break;
@@ -173,7 +215,14 @@ pub(crate) fn find_head(ffmpeg: &OsStr, path: &Path, meter: &Meter) -> Option<(H
                 #[allow(clippy::cast_precision_loss, clippy::as_conversions)]
                 let (after, ahead) = ((index + 1) as f64 / fps, (remaining + 3) as f64 / fps);
                 lo = lo.max(at + after);
-                at = lo + ahead;
+                if !tried {
+                    tried = true;
+                    if let Some(found) = read_on(ffmpeg, path, meter, fps, lo) {
+                        return Some(found);
+                    }
+                }
+                at = lo + ahead.max(stride);
+                stride *= 2.0;
                 if let Some(h) = hi.filter(|&h| at >= h) {
                     at = lo.midpoint(h);
                 }

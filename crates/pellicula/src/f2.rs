@@ -1011,7 +1011,16 @@ pub(crate) fn list(
     let reader = Reader2::new(info.clone(), source(ffmpeg, set, &info, Some(meter))?)?;
     let mut stream = open_stream(reader, identities)?;
     let summary = container2::unpack(&mut stream, None, u64::MAX, Some(info.stream_id), visit)
-        .map_err(explain)?;
+        .map_err(|e| {
+            let error = explain(e);
+            match lost_frame(&error) {
+                Some(frame) => anyhow::anyhow!(
+                    "the table of contents cannot be read without data frame {frame}, which is \
+                     lost: files after the last one listed cannot be named, there may be more"
+                ),
+                None => error,
+            }
+        })?;
     Ok(Recovered {
         files: summary.files,
         bytes: summary.bytes,

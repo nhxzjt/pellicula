@@ -200,7 +200,12 @@ reads the same way):
    the protection reaches, and otherwise named as lost: every file whose bytes lie
    in them is not written, and is named with "in volume N, which is missing"; every
    other file is given back whole. The table, at the end of the last volume, names
-   all files, so `list` shows the files of a missing volume as well. A volume
+   all files, so `list` shows the files of a missing volume as well. One case is
+   different: the encryption works in pieces of 64 KiB, and when the piece that
+   holds the start of the table begins in the volume before the last and that
+   volume is missing, the table cannot be read. The files before the loss still
+   come back; the names of the ones in it are gone, and the program says that
+   there may be more. A volume
    that is present but damaged is a loss like any other (7), named "lost at
    h:mm:ss of volume N".
 
@@ -669,7 +674,7 @@ Pellicula 0.7 or newer and your key:
   pellicula decode FILE.mp4 FOLDER
 
 pellicula.nhaajt.com
-github.com/nhaajtt/pellicula
+github.com/nhxzjt/pellicula
 
 Next: how to read it.
 ```
@@ -755,7 +760,10 @@ group:
 2. Otherwise look at 4 frames at `CARDS_SECONDS` (25 s). A frame of kind 1 gives
    `k`, `m`, its sequence and `hold`: at least `(k + m - sequence - 1) * hold`
    video frames of the description are still to come, so the next place to
-   look is that far on. A frame of kind 0 or 2 is an upper bound for the start
+   look is that far on. Where starting a decoder costs more than decoding a few hundred
+   frames, reading on from there to the first frame of kind 0 is faster (Pellicula does so,
+   and then starts again a fraction of a second before that frame, which gives its time also
+   where the frame rate changes). A frame of kind 0 or 2 is an upper bound for the start
    of the body, and the next place to look lies halfway between the last place
    known to hold none and it. Frames without a readable header (the cards, or
    damage) move the lower bound up. At most 40 such steps; with no upper bound
@@ -772,11 +780,10 @@ cards were cut short, or cut off with the description, is found the same way.
 groups 10 + 6; `ld/run.sh`, other jobs ran on the same PC, so the seconds are
 indications): a 458 KB album of three files made a video of 3 801 623 bytes
 without the leader and 4 944 926 bytes with it (+1.14 MB), encoding took 3.4 s
-against 5.1 s; `list` read 426 video frames against 354, `decode --only` of a
-small file 311 against 257, a full `decode` 1 635 against 738 (the leader is
-read whole there). A 20 MB file made 114.9 MB without the leader and 115.7 MB
-with a 15-second version of the cards (+0.8 MB); `list` read 473 frames against
-401. The cost in bytes is about a megabyte whatever the size: the stills cost
+against 5.1 s; a full `decode` read 1 635 video frames against 738 (the leader is
+read whole there). `list` and `decode --only` read the description once: 309
+video frames against 114 for the small album of the tests. A 20 MB file made 114.9 MB without the leader and 115.7 MB
+with a 15-second version of the cards (+0.8 MB). The cost in bytes is about a megabyte whatever the size: the stills cost
 little, the 38 pictures of the description are noise.
 
 **Reveals nothing:** the cards and the text are the same in every video; they

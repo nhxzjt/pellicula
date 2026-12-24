@@ -1,5 +1,5 @@
-#![cfg(windows)]
 #![allow(missing_docs, clippy::unwrap_used, clippy::format_collect)]
+#![cfg(windows)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::ffi::OsStrExt;
