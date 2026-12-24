@@ -829,8 +829,12 @@ fn process_may_run(pid: u32, folder: &Path) -> bool {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (pid, folder);
-        true
+        let _ = folder;
+        std::process::Command::new("/bin/ps")
+            .args(["-p", &pid.to_string(), "-o", "pid="])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_or(true, |ps| ps.status.code() != Some(1) || !ps.stdout.is_empty())
     }
 }
 
