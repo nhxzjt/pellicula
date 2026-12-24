@@ -2585,7 +2585,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "age",
  "age-core",
@@ -2607,14 +2607,14 @@ dependencies = [
 
 [[package]]
 name = "pellicula-archive"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "lz4_flex",
 ]
 
 [[package]]
 name = "pellicula-codec"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "pellicula-fec",
  "pellicula-format",
@@ -2622,14 +2622,14 @@ dependencies = [
 
 [[package]]
 name = "pellicula-fec"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "pellicula-format"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "pellicula-fec",
  "proptest",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula-gui"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2647,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula-winbox"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "getrandom 0.4.3",
  "windows-sys 0.61.2",
