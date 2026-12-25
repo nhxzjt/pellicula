@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1
+
+Every library Pellicula is built from is at its newest compatible version. Nothing else
+changed: videos, keys and commands work as in 0.7.0.
+
 ## 0.7.0
 
 Everything written by 0.6 still opens. Videos are written in format 1 as before; format 2
