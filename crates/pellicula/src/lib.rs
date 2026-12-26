@@ -29,6 +29,8 @@ mod probe;
 pub mod reason;
 pub mod sandbox;
 mod source;
+#[allow(missing_docs)]
+pub mod stop;
 mod vols;
 
 /// Reads `data` as the padded stream a video holds, to its end or its first

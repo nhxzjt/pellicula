@@ -23,6 +23,7 @@ use crate::padding::{Counting, Unpadded};
 use crate::pipe;
 use crate::reason::Reason;
 use crate::source::VideoSource;
+use crate::stop::Unfinished;
 
 /// Ready-made settings. Faster ones need the host to keep a higher bitrate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -167,11 +168,16 @@ pub fn encode(
     };
     meter.set_total(input_size(&job.input));
 
+    let limit = job.volume_frames.filter(|&frames| frames > 0);
+    if let Some(taken) = first_volume_there(&job.output).filter(|_| limit.is_some() && !job.force) {
+        bail!("{} exists; pass --force to replace it", taken.display());
+    }
     let mut volumes = Volumes {
         output: job.output.clone(),
-        limit: job.volume_frames.filter(|&frames| frames > 0),
+        limit,
         force: job.force,
         made: Vec::new(),
+        _unfinished: Unfinished::begin(),
     };
     let done = if job.format == 2 {
         draw2(ffmpeg, job, &mut volumes, encryptor, stream_id, meter)
@@ -443,6 +449,7 @@ struct Volumes {
     force: bool,
     /// Temporary and final name of every volume started.
     made: Vec<(PathBuf, PathBuf)>,
+    _unfinished: Unfinished,
 }
 
 impl Volumes {
@@ -532,6 +539,30 @@ pub fn volume_name(output: &Path, number: usize) -> PathBuf {
     )
 }
 
+#[allow(missing_docs)]
+#[must_use]
+pub fn first_volume_there(output: &Path) -> Option<PathBuf> {
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let stem = output.file_stem()?.to_str()?;
+    let kind = output.extension().and_then(OsStr::to_str);
+    let is_volume = |name: &str| {
+        let rest = name.strip_prefix(stem).and_then(|rest| rest.strip_prefix('.'));
+        let number = rest.and_then(|rest| match kind {
+            Some(kind) => rest.strip_suffix(kind)?.strip_suffix('.'),
+            None => Some(rest),
+        });
+        number.is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut there: Vec<PathBuf> = fs::read_dir(parent)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(is_volume))
+        .map(|entry| output.with_file_name(entry.file_name()))
+        .collect();
+    there.sort();
+    there.into_iter().next()
+}
+
 fn partial_of(output: &Path) -> Result<PathBuf> {
     let mut name = output.file_name().context("output has no name")?.to_os_string();
     name.push(".partial");
@@ -547,6 +578,7 @@ fn partial_of(output: &Path) -> Result<PathBuf> {
 /// What `work` returns, or a failure to move the result into place.
 pub fn into_place(output: &Path, work: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let partial = partial_of(output)?;
+    let _unfinished = Unfinished::begin();
     remove(&partial);
     let result = work(&partial).and_then(|()| {
         fs::rename(&partial, output).with_context(|| format!("cannot write {}", output.display()))
@@ -897,6 +929,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_name_is_taken_when_any_part_of_it_is_there() {
+        let dir = std::env::temp_dir().join(format!("pellicula-taken-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir).unwrap();
+        for name in ["v.1.mp4", "v.0001.mp4", "v.002.mkv", "w.001.mp4", "v.abc.mp4", "v.mp4"] {
+            fs::write(dir.join(name), "x").unwrap();
+        }
+        assert_eq!(first_volume_there(&dir.join("v.mp4")), None);
+        fs::write(dir.join("v.003.mp4"), "x").unwrap();
+        assert_eq!(first_volume_there(&dir.join("v.mp4")), Some(dir.join("v.003.mp4")));
+        assert_eq!(first_volume_there(&dir.join("no folder").join("v.mp4")), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn volumes_are_all_in_place_or_none_is() {
         let dir = std::env::temp_dir().join(format!("pellicula-vols-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -915,6 +962,7 @@ mod tests {
                     (at("v.001.mp4.partial"), at("v.001.mp4")),
                     (at("v.002.mp4.partial"), at("v.002.mp4")),
                 ],
+                _unfinished: Unfinished::begin(),
             }
         };
         // The second volume cannot be moved into place: nothing changes,

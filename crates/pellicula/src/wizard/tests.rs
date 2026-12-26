@@ -134,6 +134,16 @@ fn a_video_in_parts_is_written_and_read_in_vietnamese() {
     assert!(said.contains("Xong: 1 file"), "{said}");
     assert!(dir.0.join("data.001.mp4").is_file(), "{said}");
 
+    // Parts that are there are never replaced: another name is offered, and asked for.
+    let first = fs::read(dir.0.join("data.001.mp4")).unwrap();
+    let wanted = line(&dir.0.join("data.mp4"));
+    let script = format!("1\n{}3\n{wanted}1\n\n0\n", line(&input));
+    let said = talk(Lang::En, &script, &["other", "other"]);
+    assert!(said.contains("data.001.mp4 already exists; choose another name."), "{said}");
+    assert!(dir.0.join("data (2).001.mp4").is_file(), "{said}");
+    assert!(first == fs::read(dir.0.join("data.001.mp4")).unwrap(), "a part was replaced");
+    assert_eq!(free_name(&dir.0.join("data.mp4")), dir.0.join("data (3).mp4"));
+
     // Parts dropped in the wrong order are read in the right one.
     let mut job = EncodeJob::new(input, dir.0.join("v.mp4"), Preset::Safe);
     job.volume_frames = Some(60);
@@ -145,6 +155,36 @@ fn a_video_in_parts_is_written_and_read_in_vietnamese() {
     let script = format!("3\n{}\n0\n", dropped.join(" "));
     let said = talk(Lang::Vi, &script, &[]);
     assert!(said.contains("Tốt: đọc sạch"), "{said}");
+}
+
+#[test]
+fn files_that_could_not_be_saved_are_named() {
+    let mut found = ops::Recovered {
+        files: 2,
+        bytes: 10,
+        stats: ops::DecodeStats { bad_frames: 9, ..ops::DecodeStats::default() },
+        listed_frames: None,
+        damaged: vec![ops::Damaged { path: "ảnh/hè.jpg".to_owned(), size: 2048, at: None }],
+        names_lost: false,
+    };
+    let told = |lang: Lang, found: &ops::Recovered| {
+        let mut input = Cursor::new(Vec::new());
+        let mut out = Vec::new();
+        let mut secret = |_: &str| -> Result<SecretString> { bail!("no password is asked for") };
+        let console = Console { input: &mut input, out: &mut out, secret: &mut secret };
+        Wizard::new(console, lang, OsStr::new("ffmpeg"), OsStr::new("yt-dlp"))
+            .losses(found)
+            .unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let said = told(Lang::En, &found);
+    assert!(said.contains("Damaged, not written: ảnh/hè.jpg (2.0 KB)"), "{said}");
+    assert!(said.contains("not everything came back") && !said.contains("nothing was lost"));
+    found.names_lost = true;
+    assert!(told(Lang::Vi, &found).contains("có thể còn file khác không biết tên"));
+    found.damaged.clear();
+    found.names_lost = false;
+    assert!(told(Lang::Vi, &found).contains("dữ liệu vẫn đủ."));
 }
 
 #[test]

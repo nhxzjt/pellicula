@@ -14,6 +14,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::meter::Meter;
+use crate::stop::Unfinished;
 use crate::{ffmpeg, sandbox};
 
 const INSIDE: &str = "video.mp4";
@@ -68,7 +69,7 @@ fn seen_from_anywhere(program: &OsStr) -> Result<OsString> {
 }
 
 /// A folder made for one download, removed at the end whatever happened.
-struct Workroom(PathBuf);
+struct Workroom(PathBuf, Unfinished);
 
 impl Workroom {
     /// Beside `output`, so the finished file can be moved with a rename.
@@ -82,9 +83,10 @@ impl Workroom {
             let _ = write!(name, "{byte:02x}");
         }
         let room = parent.join(format!(".pellicula-fetch-{name}"));
+        let unfinished = Unfinished::begin();
         std::fs::create_dir_all(room.join("tmp"))
             .context("cannot make a folder for the download")?;
-        Ok(Self(std::path::absolute(&room).unwrap_or(room)))
+        Ok(Self(std::path::absolute(&room).unwrap_or(room), unfinished))
     }
 }
 

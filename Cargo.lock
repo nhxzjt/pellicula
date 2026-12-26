@@ -3026,7 +3026,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "age",
  "age-core",
@@ -3043,19 +3043,20 @@ dependencies = [
  "qrcode",
  "rpassword",
  "rqrr",
+ "signal-hook",
  "sys-locale",
 ]
 
 [[package]]
 name = "pellicula-archive"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "lz4_flex",
 ]
 
 [[package]]
 name = "pellicula-codec"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "pellicula-fec",
  "pellicula-format",
@@ -3063,14 +3064,14 @@ dependencies = [
 
 [[package]]
 name = "pellicula-fec"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "proptest",
 ]
 
 [[package]]
 name = "pellicula-format"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "pellicula-fec",
  "proptest",
@@ -3078,7 +3079,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula-gui"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "eframe",
@@ -3089,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "pellicula-winbox"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "getrandom 0.4.4",
  "windows-sys 0.101.0",
@@ -3911,6 +3912,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook"
+version = "0.3.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
 
 [[package]]
 name = "signal-hook-registry"

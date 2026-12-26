@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 anyhow = "1.0.105"
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "glow", "system_fonts", "wayland", "x11"] }
-pellicula = { path = "../pellicula", version = "0.7.1" }
+pellicula = { path = "../pellicula", version = "0.7.2" }
 rfd = "0.18.0"
 
 [dev-dependencies]

@@ -23,7 +23,7 @@ pub use container::{Access, Session};
 #[cfg(windows)]
 pub use spec::{Spec, run};
 #[cfg(windows)]
-pub use sys::keep_streams_from_children;
+pub use sys::{keep_streams_from_children, when_the_console_stops_us};
 
 /// Whether this system can run a program in an AppContainer.
 #[cfg(not(windows))]

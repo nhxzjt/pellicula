@@ -8,6 +8,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, FALSE, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, LocalFree, SetHandleInformation, TRUE,
@@ -18,6 +19,7 @@ use windows_sys::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows_sys::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
+use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -31,6 +33,7 @@ use windows_sys::Win32::System::Threading::{
     STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
     WaitForSingleObject,
 };
+use windows_sys::core::BOOL;
 
 /// `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`: the program may not start
 /// another process.
@@ -157,6 +160,23 @@ pub fn keep_streams_from_children() {
         [io::stdin().as_raw_handle(), io::stdout().as_raw_handle(), io::stderr().as_raw_handle()];
     for stream in streams {
         unsafe { SetHandleInformation(stream, HANDLE_FLAG_INHERIT, 0) };
+    }
+}
+
+static ON_STOP: OnceLock<fn(bool)> = OnceLock::new();
+
+#[allow(clippy::undocumented_unsafe_blocks)]
+unsafe extern "system" fn console_event(event: u32) -> BOOL {
+    if let Some(stop) = ON_STOP.get() {
+        stop(!matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT));
+    }
+    TRUE
+}
+
+#[allow(missing_docs, clippy::undocumented_unsafe_blocks)]
+pub fn when_the_console_stops_us(stop: fn(bool)) {
+    if ON_STOP.set(stop).is_ok() {
+        unsafe { SetConsoleCtrlHandler(Some(console_event), TRUE) };
     }
 }
 

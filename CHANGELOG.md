@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2
+
+Videos, keys and commands stay as they are; these faults are gone:
+
+- The guided mode (`pellicula` without a command) could replace the parts of an earlier
+  split video, `name.001.mp4` and so on, without asking. It now asks for another name, and
+  both it and the desktop app suggest a name of which no part is there.
+- Taking files out of a damaged video in the guided mode names every file that could not
+  be saved, as the command and the desktop app already did, instead of only saying "Done".
+  It also stops before the disk is full.
+- Ctrl+C, or closing the terminal, stops a job cleanly: the half-made video, the folder
+  with files already unlocked and the folder of a download are removed. Before, they stayed
+  on the disk. A second Ctrl+C ends the program at once.
+
 ## 0.7.1
 
 Every library Pellicula is built from is at its newest compatible version. Nothing else

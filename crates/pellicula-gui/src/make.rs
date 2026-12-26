@@ -63,6 +63,7 @@ impl MakeForm {
         encode_ready(
             self.input.as_deref(),
             &self.output,
+            self.is_split,
             self.lock.lock,
             (&self.lock.password, &self.lock.again),
             self.lock.key.as_deref(),

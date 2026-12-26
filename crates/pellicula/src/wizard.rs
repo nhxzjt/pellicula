@@ -12,7 +12,7 @@ use anyhow::{Result, bail};
 use pellicula::keys::{self, SecretString};
 use pellicula::locale::Lang;
 use pellicula::ops::{self, EncodeJob, Health, Preset};
-use pellicula::{Meter, is_cancelled};
+use pellicula::{Meter, is_cancelled, stop};
 
 /// Where questions go and answers come from.
 pub(crate) struct Console<'a> {
@@ -94,6 +94,7 @@ impl<'a> Wizard<'a> {
         );
         self.say(&title)?;
         loop {
+            stop::forget();
             let menu = self.tr(MENU_EN, MENU_VI);
             self.say(menu)?;
             let choice = match self.ask(self.tr("Choose 0-5: ", "Chọn 0-5: ")) {
@@ -117,7 +118,7 @@ impl<'a> Wizard<'a> {
             match done {
                 Ok(()) => {}
                 Err(e) if e.is::<NoMoreInput>() => return Ok(()),
-                Err(e) if is_cancelled(&e) => {
+                Err(e) if is_cancelled(&e) || stop::asked() => {
                     let stopped = self.tr("Stopped.", "Đã dừng.");
                     self.say(stopped)?;
                 }
@@ -235,10 +236,9 @@ impl<'a> Wizard<'a> {
             }
         };
         let suggested = free_name(&video_name_for(&input));
-        let output =
-            self.ask_new(self.tr("Save the video as", "Lưu video thành"), &suggested, true)?;
+        let save_as = self.tr("Save the video as", "Lưu video thành");
+        let output = self.ask_new(save_as, &suggested, true)?;
         let mut job = EncodeJob::new(input, output, preset);
-        job.force = true;
         let split = loop {
             let answer = self.ask(self.tr(SPLIT_EN, SPLIT_VI))?;
             if answer.is_empty() {
@@ -253,6 +253,14 @@ impl<'a> Wizard<'a> {
         };
         if let Some(minutes) = split {
             job.split_every(minutes);
+            while let Some(taken) = ops::first_volume_there(&job.output) {
+                let words =
+                    self.tr("already exists; choose another name.", "đã có; hãy chọn tên khác.");
+                self.say(&format!("{} {words}", taken.display()))?;
+                job.output = self.ask_new(save_as, &free_name(&job.output), false)?;
+            }
+        } else {
+            job.force = job.output.exists();
         }
         let passphrase = self.new_passphrase()?;
         let ffmpeg = self.ffmpeg.clone();
@@ -299,9 +307,10 @@ impl<'a> Wizard<'a> {
         let ffmpeg = self.ffmpeg.clone();
         let found = self.with_progress(|meter| {
             let identities = keys::passphrase_identities(passphrase);
-            ops::decode(&ffmpeg, &videos, &output, &identities, u64::MAX, meter)
+            let limit = ops::default_limit(&output).unwrap_or(u64::MAX);
+            ops::decode(&ffmpeg, &videos, &output, &identities, limit, meter)
         })?;
-        self.damage(&found.stats)?;
+        self.losses(&found)?;
         let line = if self.vi() {
             format!(
                 "Xong: {} file ({}) nằm trong {}",
@@ -337,7 +346,7 @@ impl<'a> Wizard<'a> {
                 None => writeln!(self.io.out, "{:>10}  {path}/", "")?,
             }
         }
-        self.damage(&found.stats)?;
+        self.losses(&found)?;
         let total = format!("{} {}, {}", found.files, self.tr("files", "file"), size(found.bytes));
         self.say(&total)
     }
@@ -371,18 +380,38 @@ impl<'a> Wizard<'a> {
         self.check(&[output])
     }
 
-    fn damage(&mut self, stats: &ops::DecodeStats) -> Result<()> {
+    fn losses(&mut self, found: &ops::Recovered) -> Result<()> {
+        self.damage(&found.stats, found.damaged.is_empty() && !found.names_lost)?;
+        for lost in &found.damaged {
+            let label = self.tr("Damaged, not written:", "Bị hỏng, không ghi ra:");
+            self.say(&format!("{label} {} ({})", lost.path, size(lost.size)))?;
+        }
+        if found.names_lost {
+            self.say(self.tr(
+                "Part of the list of names is lost too: there may be more files that cannot be named.",
+                "Một phần danh sách tên cũng bị mất: có thể còn file khác không biết tên.",
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn damage(&mut self, stats: &ops::DecodeStats, is_whole: bool) -> Result<()> {
         if stats.bad_frames + stats.rebuilt_frames == 0 {
             return Ok(());
         }
+        let end = if is_whole {
+            self.tr("nothing was lost.", "dữ liệu vẫn đủ.")
+        } else {
+            self.tr("not everything came back.", "không lấy lại được tất cả.")
+        };
         let note = if self.vi() {
             format!(
-                "Ghi chú: {} khung hỏng, {} khung được dựng lại; dữ liệu vẫn đủ.",
+                "Ghi chú: {} khung hỏng, {} khung được dựng lại; {end}",
                 stats.bad_frames, stats.rebuilt_frames
             )
         } else {
             format!(
-                "Note: {} frames were damaged and {} rebuilt; nothing was lost.",
+                "Note: {} frames were damaged and {} rebuilt; {end}",
                 stats.bad_frames, stats.rebuilt_frames
             )
         };
@@ -577,14 +606,15 @@ fn folder_name_for(video: &Path) -> PathBuf {
 
 /// `path`, or `name (2).ext`, `name (3).ext` and so on, whichever is free.
 fn free_name(path: &Path) -> PathBuf {
-    if !path.exists() {
+    let is_free = |path: &Path| !path.exists() && ops::first_volume_there(path).is_none();
+    if is_free(path) {
         return path.to_owned();
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     (2..10_000)
         .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
-        .find(|candidate| !candidate.exists())
+        .find(|candidate| is_free(candidate))
         .unwrap_or_else(|| path.to_owned())
 }
 

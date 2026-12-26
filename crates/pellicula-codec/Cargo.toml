@@ -8,8 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-pellicula-format = { path = "../pellicula-format", version = "0.7.1" }
-pellicula-fec = { path = "../pellicula-fec", version = "0.7.1" }
+pellicula-format = { path = "../pellicula-format", version = "0.7.2" }
+pellicula-fec = { path = "../pellicula-fec", version = "0.7.2" }
 
 [lints]
 workspace = true

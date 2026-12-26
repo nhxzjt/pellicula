@@ -68,7 +68,7 @@ impl Meter {
     /// Whether [`Meter::cancel`] was called.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        self.cancelled.load(Ordering::Relaxed) || crate::stop::asked()
     }
 
     /// Work done so far, in the job's own unit (bytes or video frames).

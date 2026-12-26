@@ -497,6 +497,36 @@ fn failures_leave_no_output_and_existing_files_are_kept() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn stopping_a_job_leaves_nothing_half_made() {
+    if !have_ffmpeg() {
+        return;
+    }
+    let s = Scratch::new("stop");
+    fs::write(s.0.join("in.bin"), noise(8_000_000)).unwrap();
+    fs::write(s.0.join("pw.txt"), "stop here\n").unwrap();
+    let mut job = Command::new(env!("CARGO_BIN_EXE_pellicula"))
+        .args(["encode", "in.bin", "v.mp4", "-P", "pw.txt"])
+        .current_dir(&s.0)
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if s.0.join("v.mp4.partial").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(s.0.join("v.mp4.partial").exists(), "the job never began");
+    let told = Command::new("kill").args(["-INT", &job.id().to_string()]).status().unwrap();
+    assert!(told.success());
+    assert_eq!(job.wait().unwrap().code(), Some(130));
+    let mut left: Vec<_> = fs::read_dir(&s.0).unwrap().map(|e| e.unwrap().file_name()).collect();
+    left.sort();
+    assert_eq!(left, ["in.bin", "pw.txt"]);
+}
+
 #[test]
 fn only_the_right_key_or_passphrase_opens_a_video() {
     if !have_ffmpeg() {

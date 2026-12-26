@@ -16,7 +16,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use pellicula::calibrate;
 use pellicula::doctor::{self, State};
 use pellicula::ops::{self, DecodeStats, EncodeJob, Preset};
-use pellicula::{Meter, keys, sandbox};
+use pellicula::{Meter, keys, sandbox, stop};
 
 use crate::secrets::{OpenArgs, SealArgs};
 
@@ -244,6 +244,7 @@ fn main() -> ExitCode {
     if let Some(code) = sandbox::helper() {
         return code;
     }
+    stop::listen();
     // Started with no arguments, as a double click does: ask what to do.
     if std::env::args_os().len() == 1 {
         if !io::stdin().is_terminal() {
@@ -304,6 +305,10 @@ fn open_app(this: &Path) -> Result<()> {
 fn report(result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(_) if stop::asked() => {
+            let _ = writeln!(io::stderr(), "stopped; nothing half-made was left behind");
+            ExitCode::from(stop::exit_code())
+        }
         Err(error) => {
             // Nothing useful can be done if stderr itself is gone.
             let _ = writeln!(io::stderr(), "error: {error:#}");

@@ -2,6 +2,8 @@ use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use pellicula::ops::first_volume_there;
 pub(crate) fn find_tool(
     name: &str,
     beside: Option<&Path>,
@@ -32,14 +34,15 @@ pub(crate) fn folder_for(video: &Path) -> PathBuf {
     free_name(&video.with_file_name(if base.is_empty() { "files" } else { base }))
 }
 pub(crate) fn free_name(path: &Path) -> PathBuf {
-    if !path.exists() {
+    let is_free = |path: &Path| !path.exists() && first_volume_there(path).is_none();
+    if is_free(path) {
         return path.to_owned();
     }
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     (2..10_000)
         .map(|n| path.with_file_name(format!("{stem} ({n}){ext}")))
-        .find(|candidate| !candidate.exists())
+        .find(|candidate| is_free(candidate))
         .unwrap_or_else(|| path.to_owned())
 }
 pub(crate) fn in_order(mut videos: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -69,6 +72,7 @@ pub(crate) enum Lock {
 pub(crate) fn encode_ready(
     input: Option<&Path>,
     output: &str,
+    is_split: bool,
     lock: Lock,
     passwords: (&str, &str),
     key: Option<&Path>,
@@ -77,6 +81,9 @@ pub(crate) fn encode_ready(
         return Err(Missing::Input);
     }
     new_place(output)?;
+    if is_split && first_volume_there(Path::new(output.trim())).is_some() {
+        return Err(Missing::OutputExists);
+    }
     lock_ready(lock, passwords, key, true)
 }
 pub(crate) fn decode_ready(
@@ -251,6 +258,9 @@ mod tests {
         let file = dir.0.join("report.pdf");
         fs::write(&file, b"x").unwrap();
         assert_eq!(video_for(&file), dir.0.join("report.mp4"));
+        fs::write(dir.0.join("report.001.mp4"), b"x").unwrap();
+        assert_eq!(video_for(&file), dir.0.join("report (2).mp4"));
+        fs::remove_file(dir.0.join("report.001.mp4")).unwrap();
         fs::write(dir.0.join("report.mp4"), b"x").unwrap();
         assert_eq!(video_for(&file), dir.0.join("report (2).mp4"));
         let folder = dir.0.join("notes");
@@ -275,23 +285,29 @@ mod tests {
         let (pw, none) = (("pw", "pw"), None);
         let input = Some(file.as_path());
 
-        assert_eq!(encode_ready(None, "o.mp4", Lock::Password, pw, none), Err(Missing::Input));
-        assert_eq!(encode_ready(input, " ", Lock::Password, pw, none), Err(Missing::Output));
+        assert_eq!(
+            encode_ready(None, "o.mp4", false, Lock::Password, pw, none),
+            Err(Missing::Input)
+        );
+        assert_eq!(encode_ready(input, " ", false, Lock::Password, pw, none), Err(Missing::Output));
         let empty = ("", "");
-        assert_eq!(encode_ready(input, "o", Lock::Password, empty, none), Err(Missing::Password));
+        assert_eq!(
+            encode_ready(input, "o", false, Lock::Password, empty, none),
+            Err(Missing::Password)
+        );
         let differ = ("pw", "pW");
         assert_eq!(
-            encode_ready(input, "o", Lock::Password, differ, none),
+            encode_ready(input, "o", false, Lock::Password, differ, none),
             Err(Missing::PasswordsDiffer)
         );
-        assert_eq!(encode_ready(input, "o", Lock::Password, pw, none), Ok(()));
+        assert_eq!(encode_ready(input, "o", false, Lock::Password, pw, none), Ok(()));
         let missing_key = Some(key.as_path());
         assert_eq!(
-            encode_ready(input, "o", Lock::KeyFile, empty, missing_key),
+            encode_ready(input, "o", false, Lock::KeyFile, empty, missing_key),
             Err(Missing::KeyFile)
         );
         fs::write(&key, b"age1").unwrap();
-        assert_eq!(encode_ready(input, "o", Lock::KeyFile, empty, missing_key), Ok(()));
+        assert_eq!(encode_ready(input, "o", false, Lock::KeyFile, empty, missing_key), Ok(()));
 
         let videos = vec![file.clone()];
         assert_eq!(decode_ready(&[], None, Lock::Password, "pw", none), Err(Missing::Videos));
