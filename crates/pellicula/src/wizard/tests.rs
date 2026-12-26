@@ -134,7 +134,6 @@ fn a_video_in_parts_is_written_and_read_in_vietnamese() {
     assert!(said.contains("Xong: 1 file"), "{said}");
     assert!(dir.0.join("data.001.mp4").is_file(), "{said}");
 
-    // Parts that are there are never replaced: another name is offered, and asked for.
     let first = fs::read(dir.0.join("data.001.mp4")).unwrap();
     let wanted = line(&dir.0.join("data.mp4"));
     let script = format!("1\n{}3\n{wanted}1\n\n0\n", line(&input));

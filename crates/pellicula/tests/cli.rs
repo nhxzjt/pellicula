@@ -512,13 +512,10 @@ fn stopping_a_job_leaves_nothing_half_made() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    for _ in 0..200 {
-        if s.0.join("v.mp4.partial").exists() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    while !s.0.join("v.mp4.partial").exists() {
+        assert!(job.try_wait().unwrap().is_none(), "the job ended before it could be stopped");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert!(s.0.join("v.mp4.partial").exists(), "the job never began");
     let told = Command::new("kill").args(["-INT", &job.id().to_string()]).status().unwrap();
     assert!(told.success());
     assert_eq!(job.wait().unwrap().code(), Some(130));
