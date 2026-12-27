@@ -41,7 +41,7 @@ pellicula-codec = { path = "../pellicula-codec", version = "0.7.2" }
 rqrr = { version = "0.11.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
-signal-hook = "0.3.18"
+signal-hook = "0.4.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.8"
