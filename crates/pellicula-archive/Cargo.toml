@@ -8,7 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lz4_flex = "0.14.2"
+lz4_flex = "1.0.0"
 
 [lints]
 workspace = true
