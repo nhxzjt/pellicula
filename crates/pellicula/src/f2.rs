@@ -1168,7 +1168,7 @@ pub(crate) fn list(
 }
 
 /// The entries `only` names: each path itself, and everything below a directory.
-fn select<'e>(entries: &'e [Entry], only: &[String]) -> Result<Vec<&'e Entry>> {
+pub(crate) fn select<'e>(entries: &'e [Entry], only: &[String]) -> Result<Vec<&'e Entry>> {
     let mut picked = vec![false; entries.len()];
     for wanted in only {
         let clean = wanted.replace('\\', "/");

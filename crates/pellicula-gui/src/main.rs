@@ -11,6 +11,7 @@ mod look;
 mod make;
 mod others;
 mod parts;
+mod places;
 mod strip;
 #[cfg(test)]
 mod tests;

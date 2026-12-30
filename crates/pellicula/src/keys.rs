@@ -240,13 +240,18 @@ pub fn read_identities_asking(
         } else {
             bytes
         };
-        let keys = age::IdentityFile::from_buffer(io::BufReader::new(&text[..]))
-            .and_then(|file| file.into_identities().map_err(io::Error::other))
-            .with_context(|| format!("invalid key file {}", path.display()))?;
+        let keys =
+            keys_in(&text).with_context(|| format!("invalid key file {}", path.display()))?;
         ensure!(!keys.is_empty(), "{} contains no keys", path.display());
-        all.extend(keys.into_iter().map(|key| -> Box<dyn age::Identity> { key }));
+        all.extend(keys);
     }
     Ok(all)
+}
+
+pub(crate) fn keys_in(text: &[u8]) -> io::Result<Vec<Box<dyn age::Identity>>> {
+    let file = age::IdentityFile::from_buffer(io::BufReader::new(text))?;
+    let keys = file.into_identities().map_err(io::Error::other)?;
+    Ok(keys.into_iter().map(|key| -> Box<dyn age::Identity> { key }).collect())
 }
 
 /// The first line of a file, as a passphrase: without a byte order mark and

@@ -21,7 +21,7 @@ pub(crate) struct DownloadForm {
     pub(crate) to: String,
 }
 
-fn downloads() -> Option<PathBuf> {
+pub(crate) fn downloads() -> Option<PathBuf> {
     let home = std::env::home_dir()?;
     [home.join("Downloads"), home].into_iter().find(|dir| dir.is_dir())
 }

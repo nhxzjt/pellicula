@@ -192,7 +192,7 @@ fn wrong_answers_are_asked_again_and_an_empty_answer_goes_back() {
     let missing = dir.0.join("missing.mp4");
     let script = format!("9\n1\n{}\n2\n\n3\n{}\n4\n\nq\n", line(&missing), line(&missing));
     let said = talk(Lang::En, &script, &[]);
-    assert!(said.contains("Type a number from 0 to 5."), "{said}");
+    assert!(said.contains("Type a number from 0 to 8."), "{said}");
     assert!(said.contains("Not found:"), "{said}");
     assert!(said.contains("Not a file:"), "{said}");
     assert_eq!(said.matches("What do you want to do?").count(), 6, "{said}");
@@ -287,4 +287,34 @@ fn sizes_durations_and_bars_read_naturally() {
     assert!(verdict(Lang::En, &health(20, 20)).contains("Warning"));
     assert!(verdict(Lang::Vi, &health(20, 20)).contains("Cảnh báo"));
     assert!(verdict(Lang::Vi, &health(0, 0)).contains("còn chịu được mất thêm 32"));
+}
+
+#[test]
+fn files_go_over_places_and_come_back_and_are_mended_through_the_questions() {
+    let dir = Scratch::new("places");
+    let input = dir.0.join("notes");
+    fs::create_dir_all(&input).unwrap();
+    fs::write(input.join("a.txt"), b"hello from three places").unwrap();
+    let places: Vec<PathBuf> = ["one", "two", "three"].iter().map(|n| dir.0.join(n)).collect();
+    for place in &places {
+        fs::create_dir_all(place).unwrap();
+    }
+    let all: String = places.iter().map(|place| line(place)).collect();
+    let said = talk(Lang::En, &format!("6\n{}{all}\n9\n\n0\n", line(&input)), &["pw", "pw"]);
+    assert!(said.contains("Type a number from 1 to 2."), "{said}");
+    assert!(said.contains("Any 2 of them bring everything back."), "{said}");
+
+    let lost = fs::read_dir(&places[0]).unwrap().next().unwrap().unwrap().path();
+    let whole = fs::read(&lost).unwrap();
+    fs::remove_file(&lost).unwrap();
+    let back = dir.0.join("back");
+    let said = talk(Lang::Vi, &format!("7\n{all}\n{}0\n", line(&back)), &["pw"]);
+    assert!(said.contains("Xong: 1 file"), "{said}");
+    let files = [back.join("a.txt"), back.join("notes/a.txt")];
+    assert!(files.iter().any(|p| fs::read(p).is_ok_and(|b| b == b"hello from three places")));
+
+    let said = talk(Lang::En, &format!("8\n{all}\ny\n0\n"), &[]);
+    assert!(said.contains("Part 1: missing"), "{said}");
+    assert!(said.contains("Written again: part 1"), "{said}");
+    assert_eq!(fs::read(&lost).unwrap(), whole);
 }

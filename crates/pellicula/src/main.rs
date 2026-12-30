@@ -3,6 +3,7 @@
 mod help;
 mod logo;
 mod secrets;
+mod shares;
 mod wizard;
 
 use std::ffi::{OsStr, OsString};
@@ -16,6 +17,7 @@ use clap::{CommandFactory, Parser, Subcommand};
 use pellicula::calibrate;
 use pellicula::doctor::{self, State};
 use pellicula::ops::{self, DecodeStats, EncodeJob, Preset};
+use pellicula::places::{Lock, ScatterJob};
 use pellicula::{Meter, keys, sandbox, stop};
 
 use crate::secrets::{OpenArgs, SealArgs};
@@ -191,6 +193,87 @@ enum Command {
         #[command(flatten)]
         open: OpenArgs,
     },
+    #[command(
+        about = "Lock a file or directory and cut it over several places, so that some of them are enough"
+    )]
+    #[command(after_help = help::SCATTER)]
+    Scatter {
+        #[arg(help = "File or directory to store")]
+        input: PathBuf,
+        #[arg(help = "Folders, each on its own drive or cloud: one share goes into each", required = true, num_args = 2.., value_name = "PLACE")]
+        places: Vec<PathBuf>,
+        #[arg(
+            help = "How many of the places are enough to get everything back",
+            short,
+            long,
+            value_name = "COUNT"
+        )]
+        need: usize,
+        #[arg(help = "No password: cut the key over the shares too. That many places open the archive, and fewer show nothing", short, long, conflicts_with_all = ["recipient", "recipients_file", "passphrase", "passphrase_file"], help_heading = help::KEYS)]
+        key_in_shares: bool,
+        #[command(flatten)]
+        seal: SealArgs,
+        #[arg(help = "Do not store file modification times", long, help_heading = help::ADVANCED)]
+        no_times: bool,
+    },
+    #[command(about = "Bring the files back from enough places, into a new directory")]
+    #[command(after_help = help::GATHER)]
+    Gather {
+        #[arg(help = "Folders that hold shares (or the share files), then the directory to make", required = true, num_args = 1.., value_name = "PLACE")]
+        places: Vec<PathBuf>,
+        #[arg(help = "Show what is inside instead; no directory is made", short, long, conflicts_with_all = ["only", "max_size"])]
+        list: bool,
+        #[arg(
+            help = "Only this file or directory of the archive. May be given several times",
+            long,
+            value_name = "PATH"
+        )]
+        only: Vec<String>,
+        #[arg(
+            help = "Which archive, when the places hold several",
+            short,
+            long,
+            value_name = "NAME"
+        )]
+        which: Option<String>,
+        #[arg(
+            help = "Refuse to write more megabytes than this (default: the free space)",
+            short = 'M',
+            long,
+            value_name = "MB"
+        )]
+        max_size: Option<u64>,
+        #[command(flatten)]
+        open: OpenArgs,
+    },
+    #[command(
+        about = "Read every byte of the shares and say which places are whole. Needs no password"
+    )]
+    #[command(after_help = help::CHECK)]
+    Check {
+        #[arg(help = "Every place the archive was cut over", required = true, num_args = 1.., value_name = "PLACE")]
+        places: Vec<PathBuf>,
+        #[arg(
+            help = "Only this archive, when the places hold several",
+            short,
+            long,
+            value_name = "NAME"
+        )]
+        which: Option<String>,
+    },
+    #[command(about = "Repair damaged shares and make lost ones again. Needs no password")]
+    #[command(after_help = help::MEND)]
+    Mend {
+        #[arg(help = "The places left, and a new folder for each lost one", required = true, num_args = 1.., value_name = "PLACE")]
+        places: Vec<PathBuf>,
+        #[arg(
+            help = "Which archive, when the places hold several",
+            short,
+            long,
+            value_name = "NAME"
+        )]
+        which: Option<String>,
+    },
     /// Check that everything needed is installed and works.
     #[command(after_help = help::DOCTOR)]
     Doctor {
@@ -353,6 +436,43 @@ fn keygen(
     Ok(())
 }
 
+fn calibrated(out: &mut impl Write, ffmpeg: &OsStr, step: Calibrate) -> Result<()> {
+    let said = match step {
+        Calibrate::Make { output, seconds, fps, crf } => {
+            ensure!(!output.exists(), "{} already exists", output.display());
+            let mut said = String::new();
+            ops::into_place(&output, |partial| {
+                said = calibrate::make(ffmpeg, partial, seconds, fps, crf)?;
+                Ok(())
+            })?;
+            said
+        }
+        Calibrate::Read { input, fps } => calibrate::read(ffmpeg, &input, fps)?,
+    };
+    writeln!(out, "{said}")?;
+    Ok(())
+}
+
+fn in_places(out: &mut impl Write, command: Command, meter: &Meter) -> Result<()> {
+    match command {
+        Command::Scatter { input, places, need, key_in_shares, seal, no_times } => {
+            let lock = if key_in_shares { Lock::Shares } else { Lock::With(seal.encryptor()?) };
+            let job = ScatterJob { input, places, need, times: !no_times };
+            shares::scatter(out, &job, lock, meter)?;
+        }
+        Command::Gather { places, list, only, which, max_size, open } => {
+            let wish = shares::Wish { list, only, which, max_size };
+            shares::gather(out, places, &wish, &open, meter)?;
+        }
+        Command::Check { places, which } => shares::check(out, &places, which.as_deref())?,
+        Command::Mend { places, which } => {
+            shares::mend(out, &places, which.as_deref(), meter)?;
+        }
+        _ => bail!("not a command for shares"),
+    }
+    Ok(())
+}
+
 fn run(command: Command, ffmpeg: &OsStr) -> Result<()> {
     let meter = Meter::new();
     let mut out = io::stdout().lock();
@@ -413,18 +533,7 @@ fn run(command: Command, ffmpeg: &OsStr) -> Result<()> {
         Command::Decode { inputs, output, open, max_size, only } => {
             decode(&mut out, ffmpeg, &inputs, &output, &open, max_size, &only, &meter)?;
         }
-        Command::Calibrate { step: Calibrate::Make { output, seconds, fps, crf } } => {
-            ensure!(!output.exists(), "{} already exists", output.display());
-            let mut said = String::new();
-            ops::into_place(&output, |partial| {
-                said = calibrate::make(ffmpeg, partial, seconds, fps, crf)?;
-                Ok(())
-            })?;
-            writeln!(out, "{said}")?;
-        }
-        Command::Calibrate { step: Calibrate::Read { input, fps } } => {
-            writeln!(out, "{}", calibrate::read(ffmpeg, &input, fps)?)?;
-        }
+        Command::Calibrate { step } => calibrated(&mut out, ffmpeg, step)?,
         Command::List { inputs, open } => {
             let identities = open.identities()?;
             let mut printed = Ok(());
@@ -446,6 +555,10 @@ fn run(command: Command, ffmpeg: &OsStr) -> Result<()> {
         Command::Verify { inputs, map, open } => {
             verify(&mut out, ffmpeg, &inputs, map.then_some(&open), &meter)?;
         }
+        command @ (Command::Scatter { .. }
+        | Command::Gather { .. }
+        | Command::Check { .. }
+        | Command::Mend { .. }) => in_places(&mut out, command, &meter)?,
         Command::Wizard { yt_dlp } => {
             drop(out);
             return wizard::run_on_terminal(ffmpeg, &yt_dlp);

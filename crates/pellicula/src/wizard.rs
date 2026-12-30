@@ -1,6 +1,8 @@
 //! Step-by-step questions for people who do not want to learn the options:
 //! what running `pellicula` without arguments does.
 
+mod places;
+
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -97,7 +99,7 @@ impl<'a> Wizard<'a> {
             stop::forget();
             let menu = self.tr(MENU_EN, MENU_VI);
             self.say(menu)?;
-            let choice = match self.ask(self.tr("Choose 0-5: ", "Chọn 0-5: ")) {
+            let choice = match self.ask(self.tr("Choose 0-8: ", "Chọn 0-8: ")) {
                 Ok(choice) => choice,
                 Err(e) if e.is::<NoMoreInput>() => return Ok(()),
                 Err(e) => return Err(e),
@@ -108,9 +110,12 @@ impl<'a> Wizard<'a> {
                 "3" => self.verify(),
                 "4" => self.fetch(),
                 "5" => self.list(),
+                "6" => self.scatter(),
+                "7" => self.gather(),
+                "8" => self.care(),
                 "0" | "q" | "Q" => return Ok(()),
                 _ => {
-                    let again = self.tr("Type a number from 0 to 5.", "Hãy gõ một số từ 0 đến 5.");
+                    let again = self.tr("Type a number from 0 to 8.", "Hãy gõ một số từ 0 đến 8.");
                     self.say(again)?;
                     continue;
                 }
@@ -504,6 +509,9 @@ What do you want to do?
   3. Check a video (no password needed)
   4. Download a video from YouTube or another site, and check it
   5. See what a video holds
+  6. Cut files over several places, so that some may be lost
+  7. Get files back from those places
+  8. Check those places, and mend them
   0. Quit";
 
 const MENU_VI: &str = "
@@ -513,6 +521,9 @@ Bạn muốn làm gì?
   3. Kiểm tra video (không cần mật khẩu)
   4. Tải video từ YouTube hoặc trang khác về, rồi kiểm tra
   5. Xem trong video có gì
+  6. Chia file ra nhiều nơi, mất vài nơi vẫn không sao
+  7. Lấy file lại từ các nơi đó
+  8. Kiểm tra các nơi đó, và vá lại
   0. Thoát";
 
 const SPEED_EN: &str = "Speed:

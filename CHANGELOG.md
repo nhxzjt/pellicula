@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0.0
+
+Files can now lie in several places at once, so that some of them may be lost. Everything
+made by earlier versions still opens, and videos are written as before.
+
+**Many places**
+
+- `pellicula scatter album E: F: G: -n 2` locks files and cuts them over folders: USB
+  drives, disks, another computer, a folder that a cloud program copies away. Here any two
+  of the three bring everything back, byte for byte. Each holds half of the size, not all.
+- `gather` brings the files back, all or only the ones you name, from any places that are
+  enough. Damage in different spots of every share is repaired on the way.
+- `check` reads every byte and says which place is damaged, which is missing and how many
+  more may be lost. It needs no password, so it can run anywhere.
+- `mend` writes damaged and lost shares again, the same byte for byte, also without the
+  password.
+- `scatter -k` uses no password at all: the key is cut into the shares too, and the places
+  together are the key. Fewer than you chose show nothing.
+- Every share begins with a page that opens in a text editor and says what the file is, how
+  many are needed and how the format works, for a day when this program is gone.
+- The app has a page for it, *Many places*, with a bar for each place: light is whole,
+  yellow is damaged, crossed out is missing. The guided mode has three new choices.
+- The format is in docs/FORMAT-SHARES.md. A second reader in Python, written without the
+  program's code, brings the same files back.
+
+**Promise of 1.0**
+
+- Videos of format 1 and 2, shares of version 1 and keys will be read by every later version.
+
 ## 0.7.2
 
 Videos, keys and commands stay as they are; these faults are gone:

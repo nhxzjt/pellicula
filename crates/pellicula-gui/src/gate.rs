@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, ColorImage, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
-    accesskit::Role, pos2, vec2,
+    self, Color32, ColorImage, Rect, Sense, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    Vec2, WidgetInfo, accesskit::Role, pos2, vec2,
 };
 use pellicula::film::Cells;
 
-use crate::look::{INK, LIGHT, snail, span, whole};
+use crate::look::{ACCENT, INK, LIGHT, snail, span, whole};
+use crate::places::Bar;
 
 const SQUARE: f32 = 4.0;
 const TURN: f32 = 0.6;
@@ -35,6 +36,7 @@ pub(crate) enum Picture<'a> {
     Bytes(&'a Bytes),
     Frame(&'a Arc<Cells>),
     Code(&'a Code),
+    Bars(&'a [Bar]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -160,6 +162,10 @@ impl Gate {
                 self.paint(ui, rect);
             }
             Picture::Frame(cells) => self.frame(ui, rect, cells, is_still),
+            Picture::Bars(bars) => {
+                self.forget();
+                paint_bars(ui, rect, bars);
+            }
         }
     }
 
@@ -254,6 +260,53 @@ impl Duration {
     #[allow(clippy::as_conversions, clippy::cast_possible_truncation)]
     fn between(from: f64, to: f64) -> f32 {
         (to - from).clamp(0.0, 60.0) as f32
+    }
+}
+
+fn paint_bars(ui: &Ui, rect: Rect, bars: &[Bar]) {
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 0.0, INK);
+    if bars.is_empty() {
+        return;
+    }
+    let inner = rect.shrink2(rect.size() * vec2(0.08, 0.12));
+    let step = inner.width() / crate::look::span(bars.len());
+    let width = (step * 0.72).min(inner.height() * 0.42);
+    let left = inner.center().x - step.min(width / 0.72) * crate::look::span(bars.len()) / 2.0;
+    let step = step.min(width / 0.72);
+    let square = (inner.height() / 24.0).max(3.0);
+    for (at, bar) in bars.iter().enumerate() {
+        let x = left + step * crate::look::span(at) + (step - width) / 2.0;
+        let whole = Rect::from_min_size(pos2(x, inner.top()), vec2(width, inner.height()));
+        let edge = Stroke::new(2.0, LIGHT);
+        match bar {
+            Bar::Waiting => {
+                painter.rect_stroke(whole, 0.0, edge, StrokeKind::Inside);
+            }
+            Bar::Filling(share) => {
+                let high = whole.height() * share.clamp(0.0, 1.0);
+                painter.rect_filled(whole.with_min_y(whole.bottom() - high), 0.0, LIGHT);
+                painter.rect_stroke(whole, 0.0, edge, StrokeKind::Inside);
+            }
+            Bar::Whole => {
+                painter.rect_filled(whole, 0.0, LIGHT);
+            }
+            Bar::Hurt => {
+                painter.rect_filled(whole, 0.0, LIGHT);
+                for line in [0.3, 0.62] {
+                    let top = whole.top() + whole.height() * line;
+                    let band = Rect::from_min_size(pos2(x, top), vec2(width, square * 1.6));
+                    painter.rect_filled(band, 0.0, ACCENT);
+                    let notch = Rect::from_min_size(band.min, vec2(square, band.height()));
+                    painter.rect_filled(notch, 0.0, INK);
+                }
+            }
+            Bar::Gone => {
+                let faint = Stroke::new(2.0, LIGHT.gamma_multiply(0.45));
+                painter.rect_stroke(whole, 0.0, faint, StrokeKind::Inside);
+                painter.line_segment([whole.left_bottom(), whole.right_top()], faint);
+            }
+        }
     }
 }
 

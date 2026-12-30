@@ -2,8 +2,13 @@
 
 [![CI](https://github.com/nhxzjt/pellicula/actions/workflows/ci.yml/badge.svg)](https://github.com/nhxzjt/pellicula/actions/workflows/ci.yml)
 
-Store files as video that survives lossy re-encoding, and get them back
-byte for byte. Encrypted, error-corrected, written in Rust.
+Keep files so that they outlive the places they lie in, and get them back byte
+for byte. Encrypted, self-repairing, written in Rust. Two ways:
+
+- **Many places.** Cut files over USB drives, disks and cloud folders. You say how
+  many of them must be enough. Lose the others, and nothing is lost.
+- **A video.** Turn files into a video that survives being compressed again by a
+  host, and read them back out of it.
 
 **Website:** [pellicula.nhaajt.com](https://pellicula.nhaajt.com), where you can scratch
 a frame and watch it repair itself.
@@ -13,9 +18,18 @@ a frame and watch it repair itself.
 Every command in the demo is really run by [the script that renders it](docs/demo/make_demo.py).
 
 - **Private.** Contents, names and sizes are encrypted with the
-  [age](https://age-encryption.org) format before anything is drawn.
-- **Durable.** Three layers of error correction repair damaged frames and
-  rebuild lost ones after a host re-encodes or rescales the video.
+  [age](https://age-encryption.org) format before anything is drawn or cut.
+  Fewer places than you chose show nothing at all.
+- **It can be looked after without the password.** `pellicula check` reads every
+  byte in every place and says what is damaged; `pellicula mend` writes a lost
+  part again, the same byte for byte. When a password or key locks the files,
+  neither can read them, so both can run on a computer you do not trust with them.
+- **It explains itself.** Every part begins with a page that opens in any text
+  editor and says what it is, how many are needed and how the format works, for a
+  day when this program is gone. [A second reader](reference/gather.py) in Python,
+  which shares no code with the program, gives the same files.
+- **A video takes a beating.** Three layers of error correction repair damaged
+  frames and rebuild lost ones after a host re-encodes or rescales it.
 - **Never a wrong file.** A video that was modified or made for another key
   fails with an error and writes nothing. So does one that was cut short; in
   format 2 the files that are whole still come back, and the others are named.
@@ -60,12 +74,52 @@ A build of your own needs `ffmpeg` 5.1 or newer (and `yt-dlp` with `deno`, for d
 the PATH or, for the app, in its folder. The command line also takes
 `--ffmpeg <path>`.
 
+## Many places
+
+    pellicula scatter album E: F: G: -n 2        # any two of the three bring it back
+    pellicula check E: F: G:                     # reads every byte; no password needed
+    pellicula gather E: G: restored              # F: is gone; into a new directory
+    pellicula mend E: G: H:                      # H: is a new drive: it gets the lost part
+
+A place is any folder: a USB drive, another disk, a network share, or a folder that
+a cloud program copies away. With `-n 2` of three, each holds half of the size, so
+the three together need 1.5 times the space, where three copies need 3 times. Up to
+32 places.
+
+| | What is needed to open it |
+|---|---|
+| `scatter ...` | enough places and the password |
+| `scatter ... -R my.key.pub` | enough places and the key file |
+| `scatter ... -k` | enough places, nothing else: the key is cut into them too |
+
+With `-k` there is no password that can be forgotten; whoever holds enough of the
+places can open it, and fewer show nothing. That is a mathematical property
+(Shamir's scheme), not a matter of computing power.
+
+`gather --only album/photo.jpg` takes out one file and reads little more than that.
+If more is damaged than can be repaired, the files beside the damage still come back
+and the others are named. Two places on one drive are pointed out, because they fail
+together.
+
+Measured on a desktop with one NVMe disk, 700 MB that cannot be compressed, three places, two
+needed: cutting took 2.0 s, checking every byte 0.6 s, bringing back 3.0 s. USB drives
+and networks are slower than that and decide the time.
+
+A part is an ordinary file. It can be put into a video with `encode` like any other, so a
+video host can be one of the places. [The format](docs/FORMAT-SHARES.md) is written down.
+
+[Horcrux](https://github.com/jesseduffield/horcrux) had the idea of cutting a file so that
+some of the parts are enough and no password is needed, and is a smaller program. Pellicula
+adds folders, passwords and keys as a choice, checking and mending without being able to
+read, repair of damage inside the parts, and taking out single files.
+
 ## Use
 
 **The app.** Drop a file or folder on it, type a password, and press *Make
 the video*. The other words at the top get files back (all of them, or the
 ones you tick), check a video, download one from YouTube, and make and keep
-keys. The large frame shows what is being written or read right now, and the
+keys. *Many places* cuts files over folders, brings them back, checks and mends them,
+and shows each place as a bar. The large frame shows what is being written or read right now, and the
 strip of film below shows the whole video: light is read, yellow with a notch
 was damaged and rebuilt, cut through is lost. Point at the strip, or use the
 arrow keys, to see the time and the files that lie there. Every job can be
@@ -79,7 +133,7 @@ double-click it) and it asks what to do, one question at a time.
 Both speak English and Vietnamese, following the system language;
 `PELLICULA_LANG=vi` or `en` chooses.
 
-**The commands.**
+**The commands for videos.** Those for many places are above.
 
     pellicula keygen my.key                             # also writes my.key.pub; -p locks the key file with a passphrase; --classic for a short key; --qr also writes my.key.svg, a QR code of the public key
     pellicula encode album album.mp4 -R my.key.pub      # file or directory in
@@ -170,9 +224,10 @@ hide it or delete it at any time, for any reason. Keep the originals, and run
 
 ```
 files -> archive -> LZ4 -> age encryption -> groups of frames -> 1080p video
+                                         \-> K blocks + parity -> N places
 ```
 
-Each frame carries a header, drawn at the top and again at the bottom, and a
+In a video, each frame carries a header, drawn at the top and again at the bottom, and a
 grid of dark and bright cells.
 
 1. Reed-Solomon parity inside every frame fixes scattered wrong bytes.
@@ -180,8 +235,9 @@ grid of dark and bright cells.
 3. Reed-Solomon parity across each group of frames rebuilds missing frames:
    by default any 32 of every 255.
 
-The format is specified in [docs/FORMAT.md](docs/FORMAT.md); the choices
-behind it come from [measurements](research/channel-sim/README.md).
+The formats are specified in [docs/FORMAT.md](docs/FORMAT.md),
+[docs/FORMAT-2.md](docs/FORMAT-2.md) and [docs/FORMAT-SHARES.md](docs/FORMAT-SHARES.md); the choices
+behind the video come from [measurements](research/channel-sim/README.md).
 
 ## Capacity
 
@@ -242,7 +298,8 @@ a Python version of DvorakDwarf's idea.
   implementation.
 - Secrets come from key files, a passphrase file or the terminal, never from
   arguments or the environment.
-- The stored length is padded, so the exact size of your data is hidden.
+- The length stored in a video is padded, so the exact size of your data is hidden. Parts
+  over several places are not padded.
 - Extraction refuses unsafe paths, never overwrites and never leaves the
   destination directory.
 - FFmpeg is limited to local files, MP4/MOV, Matroska/WebM and MPEG-TS, and H.264,
@@ -264,9 +321,14 @@ Report problems as described in
 
 - A host can delete a video or change its encoder. Never keep the only copy
   of something on one, and check that its terms allow this use.
-- Timestamps, permissions and links are not stored.
-- The program is before 1.0. Videos are written in format 1 unless you ask for
-  format 2; version 0.6.1 and older cannot read format 2.
+- Links are not stored, and of the permissions only the executable bit (format 2 and
+  many places). Times of files are kept in format 2 and in
+  many places, not in format 1.
+- Videos are written in format 1 unless you ask for format 2; version 0.6.1 and
+  older cannot read format 2. From 1.0 on, every later version reads what an earlier
+  one wrote.
+- Parts over several places protect against loss, not against yourself: files that are
+  changed or deleted later have to be cut again.
 - The builds are not signed: Windows SmartScreen and macOS Gatekeeper warn
   before the first run. On macOS the app is a plain program, not an `.app`.
 
@@ -289,7 +351,7 @@ Report problems as described in
 End-to-end tests need `ffmpeg`. Fuzz targets are in `fuzz/` and run with
 `cargo fuzz run <target>` on a nightly toolchain.
 
-[`reference/decode.py`](reference/decode.py) is a second decoder, written
+[`reference/decode.py`](reference/decode.py) is a second decoder for videos, written
 from the format document alone; CI checks that it recovers what the program
 writes. CI also enforces test coverage, and mutation tests run weekly.
 

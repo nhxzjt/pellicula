@@ -433,6 +433,15 @@ pub(crate) fn small_line(ui: &mut Ui, text: &str) {
     }
 }
 
+pub(crate) fn line_cut(ui: &mut Ui, text: &str) -> Response {
+    let galley = one_line(ui, text, plain(TEXT), INK, ui.available_width());
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+    let is_cut = galley.elided;
+    ui.painter().galley(rect.min, galley, INK);
+    if is_cut { response.on_hover_text(text) } else { response }
+}
+
 pub(crate) fn line_short(ui: &mut Ui, text: &str) -> Response {
     let galley = lay(ui, text, plain(TEXT), INK, ui.available_width() - 90.0);
     let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());

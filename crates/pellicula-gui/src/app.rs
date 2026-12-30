@@ -20,6 +20,7 @@ use crate::look::{INK, INK_STEP, LARGE, LIGHT, SMALL, TEXT, dress, plain, strong
 use crate::make::MakeForm;
 use crate::others::{CheckForm, DownloadForm};
 use crate::parts::{self, Ground, Mark, Marked, Verdict};
+use crate::places::{Bar, PlacesForm, Way, bars_after};
 use crate::strip::{self, HEIGHT, Said, Strip};
 use crate::texts::{self, Texts, texts};
 
@@ -48,6 +49,7 @@ pub(crate) struct App {
     pub(crate) make: MakeForm,
     pub(crate) back: BackForm,
     pub(crate) check: CheckForm,
+    pub(crate) places: PlacesForm,
     pub(crate) download: DownloadForm,
     pub(crate) keys: KeysForm,
     pub(crate) videos: Videos,
@@ -58,6 +60,7 @@ pub(crate) struct App {
     pub(crate) is_asking: bool,
     is_leaving: bool,
     pub(crate) has_too_many: bool,
+    bars: Vec<Bar>,
     held: Option<Arc<Cells>>,
     gate: Gate,
     strip: Strip,
@@ -122,6 +125,7 @@ impl App {
             make: MakeForm::default(),
             back: BackForm::default(),
             check: CheckForm::default(),
+            places: PlacesForm::default(),
             download: DownloadForm::default(),
             keys: KeysForm::default(),
             videos: Videos::default(),
@@ -132,6 +136,7 @@ impl App {
             is_asking: false,
             is_leaving: false,
             has_too_many: false,
+            bars: Vec::new(),
             held: None,
             gate: Gate::default(),
             strip: Strip::default(),
@@ -184,6 +189,7 @@ impl App {
             self.videos.peek = Some(peek);
             self.videos.looking = None;
         }
+        self.places.follow();
         let Some(job) = &mut self.job else { return };
         let Some(outcome) = job.poll() else {
             let is_unseen = ctx.input(|i| i.viewport().minimized == Some(true));
@@ -246,6 +252,7 @@ impl App {
                 }
             }
             Task::Back | Task::Check => self.choose_videos(ctx, paths),
+            Task::Places => self.drop_on_places(ctx, paths),
             Task::Download | Task::Keys => {
                 if are_videos(&paths) {
                     self.turn_to(Task::Back);
@@ -279,7 +286,7 @@ impl App {
 
     fn lacks(&self) -> Option<bool> {
         match self.task {
-            Task::Keys => None,
+            Task::Keys | Task::Places => None,
             _ if self.tools.ffmpeg.is_none() => Some(true),
             Task::Download if self.tools.yt_dlp.is_none() => Some(false),
             _ => None,
@@ -329,6 +336,7 @@ impl App {
                         Task::Make => t.task_make,
                         Task::Back => t.task_back,
                         Task::Check => t.task_check,
+                        Task::Places => t.task_places,
                         Task::Download => t.task_download,
                         Task::Keys => t.task_keys,
                     };
@@ -353,6 +361,9 @@ impl App {
             self.held = self.job.as_ref().and_then(|job| job.cells.clone());
         } else if !self.is_still {
             self.held = None;
+        }
+        if self.task == Task::Places {
+            return self.bars();
         }
         if let Some(job) = &self.job {
             let is_writing = job.doing() == Doing::Making;
@@ -393,12 +404,29 @@ impl App {
                     None => (Picture::Snail, Vec::new(), Some(t.drop_videos)),
                 }
             }
-            Task::Download => (Picture::Snail, Vec::new(), Some(t.drop_nothing)),
+            Task::Places | Task::Download => (Picture::Snail, Vec::new(), Some(t.drop_nothing)),
             Task::Keys => match &self.keys.code {
                 Some(code) => (Picture::Code(code), vec![texts::seen_code(lang, &code.name)], None),
                 None => (Picture::Snail, vec![t.drop_keys.to_owned()], None),
             },
         }
+    }
+
+    fn bars(&mut self) -> (Picture<'_>, Vec<String>, Option<&'static str>) {
+        let t = self.texts();
+        let drop = if self.places.way == Way::Put { t.drop_places } else { t.drop_shares };
+        let progress = self.job.as_ref().map(|job| {
+            let done = job.meter().and_then(|meter| meter.per_mille()).unwrap_or(0);
+            f32::from(done) / 1000.0
+        });
+        let after = self.shown_done().and_then(|done| bars_after(&done.outcome));
+        let is_over = after.is_some();
+        self.bars = after.unwrap_or_else(|| self.places.bars(progress));
+        if self.bars.is_empty() {
+            return (Picture::Snail, vec![t.places_note.to_owned()], Some(drop));
+        }
+        let large = (progress.is_none() && !is_over).then_some(drop);
+        (Picture::Bars(&self.bars), vec![t.bars.to_owned()], large)
     }
 
     fn dark(&mut self, ui: &mut Ui, area: Rect, is_narrow: bool) {
@@ -503,6 +531,7 @@ impl App {
                 Task::Make => self.make_body(ui),
                 Task::Back => self.back_body(ui),
                 Task::Check => self.check_body(ui),
+                Task::Places => self.places_body(ui),
                 Task::Download => self.download_body(ui),
                 Task::Keys => self.keys_body(ui),
             }
@@ -542,6 +571,7 @@ impl App {
                 Task::Make => self.make_foot(ui),
                 Task::Back => self.back_foot(ui),
                 Task::Check => self.check_foot(ui),
+                Task::Places => self.places_foot(ui),
                 Task::Download => self.download_foot(ui),
                 Task::Keys => self.keys_foot(ui),
             }
@@ -572,6 +602,9 @@ impl App {
             Doing::Checking => t.checking,
             Doing::Fetching => t.fetching,
             Doing::Keying => t.making_key,
+            Doing::Cutting => t.cutting,
+            Doing::Reading => t.reading_places,
+            Doing::Mending => t.mending,
         };
         parts::verdict(ui, doing, Verdict::Neither);
         let Some(meter) = job.meter() else { return };
@@ -673,6 +706,10 @@ impl App {
                     parts::line(ui, &video.display().to_string());
                 }
             }
+            Outcome::Scattered(made) => self.scattered_body(ui, made),
+            Outcome::Gathered { got, to } => self.gathered_body(ui, got, to),
+            Outcome::Cared(checked) => self.cared_body(ui, checked),
+            Outcome::Mended(mended) => self.mended_body(ui, mended),
             Outcome::Stopped => {
                 parts::verdict(ui, t.stopped, Verdict::Neither);
                 parts::line(ui, t.stopped_note);
@@ -694,7 +731,7 @@ impl App {
         let is_still = self.is_still;
         let place = self.shown_done().and_then(|done| match &done.outcome {
             Outcome::Made(made) => made.videos.first().and_then(|v| v.parent()).map(Path::to_owned),
-            Outcome::Taken { to, .. } => Some(to.clone()),
+            Outcome::Taken { to, .. } | Outcome::Gathered { to, .. } => Some(to.clone()),
             Outcome::Checked { video, .. } => {
                 video.as_deref().and_then(Path::parent).map(Path::to_owned)
             }
@@ -706,7 +743,9 @@ impl App {
             Some(Outcome::Stopped | Outcome::Failed { .. })
         );
         let again = if is_retry { t.back } else { t.another };
-        let is_over = if let Some(place) = place {
+        let is_over = if self.mend_button(ui) {
+            parts::button(ui, again).clicked()
+        } else if let Some(place) = place {
             if self.first(ui, |ui| parts::main_button(ui, t.open_folder, is_still)) {
                 open(&place);
             }
@@ -738,6 +777,11 @@ impl App {
                 self.download.address.clear();
                 self.download.to.clear();
             }
+            Task::Places => {
+                self.places.input = None;
+                self.places.known = None;
+                self.places.to.clear();
+            }
             Task::Keys => {}
         }
     }
@@ -768,6 +812,7 @@ impl App {
         let (rebuilt, lost) = (hurt(|d| d.rebuilt), hurt(|d| d.lost));
         let reels = film.reels.iter().filter(|r| !r.is_missing()).count();
         let summary = match film.seconds() {
+            _ if self.task == Task::Places => t.bars_line.to_owned(),
             length if length <= 0.0 => t.film_empty.to_owned(),
             length if is_writing => texts::film_written(lang, length),
             length => texts::film_length(lang, length, reels),

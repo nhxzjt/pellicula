@@ -25,6 +25,7 @@ pub mod meter;
 pub mod ops;
 mod padding;
 mod pipe;
+pub mod places;
 mod probe;
 pub mod reason;
 pub mod sandbox;

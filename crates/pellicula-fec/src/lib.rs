@@ -26,6 +26,7 @@
 #![allow(clippy::indexing_slicing)]
 
 mod gf256;
+pub mod shares;
 
 use core::fmt;
 

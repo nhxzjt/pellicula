@@ -31,4 +31,16 @@ python "$here/decode.py" cell16.*.mp4 out16 --identity "$keyfile"
 for out in out4 out8 out16; do
     diff -r album "$out/album"
 done
+mkdir one two three
+"$pellicula" scatter album one two three -n 2 --passphrase-file pw > /dev/null
+rm one/*
+python "$here/gather.py" two three outp --passphrase-file pw
+diff -r album outp/album
+if command -v age > /dev/null; then
+    mkdir four five six
+    "$pellicula" scatter album four five six -n 2 --key-in-shares > /dev/null
+    rm five/*
+    python "$here/gather.py" four six outk
+    diff -r album outk/album
+fi
 echo "reference decoder agrees with pellicula on $(ls cell*.mp4 | wc -l) videos"

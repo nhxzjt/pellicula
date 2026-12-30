@@ -14,6 +14,7 @@ use pellicula::forecast::Contents;
 use pellicula::locale::Lang;
 use pellicula::meter::Meter;
 use pellicula::ops::{Damaged, DecodeStats, Encoded, Health, LossReport, Recovered};
+use pellicula::places::{Checked, Found, Head, Looked, Mended, Scattered, ShareState};
 use pellicula::reason::Reason;
 
 use crate::app::{App, Done};
@@ -22,6 +23,7 @@ use crate::gate::Bytes;
 use crate::jobs::{Doing, Job, Outcome, Peek, TASKS, Task, Tools};
 use crate::keyring::Kept;
 use crate::look::dress;
+use crate::places::Way;
 
 const LONG: &str = "a very long name of a folder that somebody once made for all the pictures of \
                     a summer and never shortened afterwards/and another one inside it/picture.raw";
@@ -228,7 +230,67 @@ fn damaged_result(app: &mut App) {
     end(app, Task::Back, Outcome::Taken { found: recovered(211, damaged), to }, hurt_film());
 }
 
-pub(crate) const STATES: [(&str, Setup); 34] = [
+const PLACES: [&str; 5] = ["E:/", "F:/copies", "D:/Drive/copies", LONG, JAPANESE];
+
+fn share_head(share: usize) -> Head {
+    Head {
+        id: [0x3f; 16],
+        share,
+        need: 3,
+        total: PLACES.len(),
+        block: 1 << 20,
+        sealed: 913_000_000,
+        made: 1_798_502_400,
+        key_part: Vec::new(),
+    }
+}
+
+fn choose_places(app: &mut App, way: Way) {
+    app.task = Task::Places;
+    app.places.way = way;
+    app.places.places = PLACES.iter().map(PathBuf::from).collect();
+    app.places.need = 3;
+    app.places.has_chosen_need = true;
+    if way == Way::Put {
+        app.places.input = Some(std::env::current_exe().unwrap());
+        app.places.known =
+            Some(Contents { files: 214, folders: 3, bytes: 913_000_000, ..Contents::default() });
+        return;
+    }
+    let found = |share: usize| Found {
+        path: PathBuf::from(PLACES[share]).join("a.share"),
+        place: PLACES[share].into(),
+        head: share_head(share),
+    };
+    app.places.looked = Some(Looked {
+        archives: [("3f3f3f3f".to_owned(), vec![found(0), found(1), found(2), found(3)])].into(),
+        unreadable: vec!["E:/other.share".into()],
+        places: app.places.places.clone(),
+        absent: vec![JAPANESE.into()],
+    });
+    app.places.which = Some("3f3f3f3f".to_owned());
+    app.places.to = "D:/pictures/summer".to_owned();
+}
+
+fn hurt_places() -> Checked {
+    let state = |share: usize| ShareState {
+        share,
+        path: (share != 4).then(|| PathBuf::from(PLACES[share]).join("a.share")),
+        damaged: if share == 1 { 12 } else { 0 },
+        ends_whole: share != 3,
+        key_whole: true,
+    };
+    Checked {
+        head: share_head(0),
+        shares: (0..PLACES.len()).map(state).collect(),
+        stretches: 291,
+        lost_stretches: 0,
+        can_lose: 1,
+        outsiders: Vec::new(),
+    }
+}
+
+pub(crate) const STATES: [(&str, Setup); 43] = [
     ("make, empty", |_| {}),
     ("make, chosen", choose_file),
     ("make, chosen, key, split", |app| {
@@ -340,6 +402,41 @@ pub(crate) const STATES: [(&str, Setup); 34] = [
         let video = Some(PathBuf::from("D:/videos/video.mp4"));
         let outcome = Outcome::Checked { health: health(), report: None, video };
         end(app, Task::Download, outcome, film(90.0));
+    }),
+    ("places, empty", |app| app.task = Task::Places),
+    ("places, put, chosen", |app| choose_places(app, Way::Put)),
+    ("places, put, no password", |app| {
+        choose_places(app, Way::Put);
+        app.places.has_no_password = true;
+    }),
+    ("places, back, found", |app| choose_places(app, Way::Back)),
+    ("places, care, found", |app| choose_places(app, Way::Care)),
+    ("places, running", |app| {
+        choose_places(app, Way::Put);
+        keep_working(app, Task::Places, Doing::Cutting, Film::default());
+    }),
+    ("places, scattered", |app| {
+        choose_places(app, Way::Put);
+        let paths = PLACES.iter().map(|place| PathBuf::from(place).join("a.share")).collect();
+        let made = Scattered {
+            head: share_head(0),
+            files: 214,
+            bytes: 913_000_000,
+            paths,
+            skipped: vec!["link".into()],
+            together: Vec::new(),
+        };
+        end(app, Task::Places, Outcome::Scattered(made), Film::default());
+    }),
+    ("places, checked, hurt", |app| {
+        choose_places(app, Way::Care);
+        end(app, Task::Places, Outcome::Cared(hurt_places()), Film::default());
+    }),
+    ("places, mended in part", |app| {
+        choose_places(app, Way::Care);
+        let written = vec![(1, PathBuf::from(LONG))];
+        let mended = Mended { written, without_place: vec![4], checked: hurt_places() };
+        end(app, Task::Places, Outcome::Mended(mended), Film::default());
     }),
     ("keys, empty", |app| app.task = Task::Keys),
     ("keys, some", |app| {
@@ -706,6 +803,57 @@ fn go_through_the_window(format: u8) {
     press(&mut harness, "Check the video");
     wait(&mut harness, "checking", |app| app.job.is_none());
     says(&harness, "Every file can come back");
+}
+
+#[test]
+fn files_go_over_places_and_come_back_and_are_mended_through_the_window() {
+    let dir = Scratch::new("window-places");
+    let album = dir.0.join("album");
+    fs::create_dir_all(&album).unwrap();
+    fs::write(album.join("two.txt"), "two").unwrap();
+    let places: Vec<PathBuf> = ["one", "two", "three"].iter().map(|n| dir.0.join(n)).collect();
+    for place in &places {
+        fs::create_dir_all(place).unwrap();
+    }
+    let mut harness = window(vec2(1040.0, 1400.0), 1.0, Lang::En, |_| {});
+    let ctx = harness.ctx.clone();
+    press(&mut harness, "Many places");
+    let mut dropped = vec![album.clone()];
+    dropped.extend(places.iter().cloned());
+    harness.state_mut().drop_on_places(&ctx, dropped);
+    wait(&mut harness, "counting", |app| app.places.known.is_some());
+    write_in(&mut harness, "Password", "pw");
+    write_in(&mut harness, "Password again", "pw");
+    press(&mut harness, "Cut it over the places");
+    wait(&mut harness, "cutting", |app| app.job.is_none());
+    says(&harness, "It lies in every place");
+    assert_eq!(harness.state().places.lock.password, "");
+
+    let share = fs::read_dir(&places[1]).unwrap().next().unwrap().unwrap().path();
+    let whole = fs::read(&share).unwrap();
+    fs::remove_file(&share).unwrap();
+    press(&mut harness, "Do another");
+    press(&mut harness, "Bring back");
+    harness.state_mut().add_places(&ctx, Vec::new());
+    wait(&mut harness, "looking", |app| app.places.looking.is_none());
+    let to = dir.0.join("back");
+    harness.state_mut().places.to = to.to_string_lossy().into_owned();
+    write_in(&mut harness, "Password", "pw");
+    press(&mut harness, "Get all files");
+    wait(&mut harness, "bringing back", |app| app.job.is_none());
+    says(&harness, "The file is back");
+    let files = [to.join("two.txt"), to.join("album/two.txt")];
+    assert!(files.iter().any(|path| fs::read(path).is_ok_and(|b| b == b"two")));
+
+    press(&mut harness, "Do another");
+    press(&mut harness, "Look after");
+    press(&mut harness, "Check every byte");
+    wait(&mut harness, "checking", |app| app.job.is_none());
+    says(&harness, "Some places are not whole, and nothing is lost");
+    press(&mut harness, "Mend");
+    wait(&mut harness, "mending", |app| app.job.is_none());
+    says(&harness, "One part is whole again");
+    assert_eq!(fs::read(&share).unwrap(), whole);
 }
 
 #[test]

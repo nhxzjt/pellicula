@@ -4,6 +4,7 @@ use pellicula::film::Place;
 use pellicula::forecast::{Contents, Longest};
 use pellicula::locale::Lang;
 use pellicula::ops::{Damaged, Encoded, Health, Preset, Recovered};
+use pellicula::places::{Head, Scattered, ShareState};
 use pellicula::reason::Reason;
 
 use crate::form::{Missing, clock, duration, size};
@@ -27,6 +28,7 @@ words! {
     task_make: "Make a video", "Tạo video";
     task_back: "Get files back", "Lấy lại file";
     task_check: "Check a video", "Kiểm tra video";
+    task_places: "Many places", "Nhiều nơi";
     task_download: "Download", "Tải về";
     task_keys: "Keys", "Khóa";
     less_motion: "Less motion", "Ít chuyển động";
@@ -104,7 +106,39 @@ words! {
     open_keys: "Open the folder", "Mở thư mục";
     copied: "Copied", "Đã chép";
 
+    way_put: "Cut", "Chia ra";
+    way_back: "Bring back", "Lấy lại";
+    way_care: "Look after", "Trông nom";
+    places_put: "Where the parts go", "Các phần nằm ở đâu";
+    places_look: "Where the parts are", "Các phần đang ở đâu";
+    places_note: "A place is a folder on a USB drive, another disk, another computer, or one that a cloud program copies away.", "Một nơi là một thư mục trên USB, ổ đĩa khác, máy khác, hoặc thư mục mà chương trình đám mây tự chép đi.";
+    add_place: "Add a place", "Thêm một nơi";
+    take_away: "Remove", "Bỏ ra";
+    enough_places: "How many places are enough", "Còn mấy nơi là đủ";
+    no_password: "No password: the places together are the key", "Không mật khẩu: các nơi gộp lại chính là chìa khóa";
+    no_password_needed: "No password is needed: these places together are the key.", "Không cần mật khẩu: các nơi này gộp lại là chìa khóa.";
+    start_put: "Cut it over the places", "Chia ra các nơi";
+    looking_places: "Looking at the places", "Đang xem các nơi";
+    no_shares: "There is no part of an archive in these places.", "Các nơi này không có phần nào của kho.";
+    care_note: "Reads every byte of every part. No password is needed. To replace a lost place, add a new empty folder and mend.", "Đọc từng byte của mọi phần. Không cần mật khẩu. Muốn thay một nơi đã mất, thêm một thư mục trống rồi vá.";
+    start_care: "Check every byte", "Kiểm từng byte";
+    start_mend: "Mend", "Vá lại";
+    drop_places: "Drop the files here, then the folders", "Thả file vào đây, rồi thả các thư mục";
+    drop_shares: "Drop the folders that hold the parts", "Thả các thư mục đang giữ các phần";
+    bars: "Each bar is one place.", "Mỗi cột là một nơi.";
+    bars_line: "Light is whole, yellow with a notch is damaged, crossed out is missing.", "Sáng là lành, vàng có khấc là hỏng, bị gạch là thiếu.";
+    scattered: "It lies in every place", "Đã nằm ở mọi nơi";
+    scattered_next: "Check all the places now and then. Take a drive out only when the system says it is safe.", "Thỉnh thoảng kiểm tất cả các nơi. Chỉ rút ổ khi hệ thống báo đã an toàn.";
+    places_whole: "Every place is whole", "Mọi nơi đều lành";
+    places_hurt: "Some places are not whole, and nothing is lost", "Có nơi không lành, nhưng chưa mất gì";
+    bring_more: "These places are not enough. One more place with a whole part may bring everything back.", "Chừng này nơi không đủ. Thêm một nơi còn phần lành có thể lấy lại được hết.";
+    mend_next: "Mend writes the damaged and missing parts again.", "Vá sẽ ghi lại các phần hỏng và thiếu.";
+    nothing_to_mend: "There was nothing to mend.", "Không có gì phải vá.";
+
     stop: "Stop", "Dừng";
+    cutting: "Cutting it over the places", "Đang chia ra các nơi";
+    reading_places: "Reading every byte", "Đang đọc từng byte";
+    mending: "Mending", "Đang vá";
     making: "Making the video", "Đang tạo video";
     listing: "Looking inside", "Đang xem bên trong";
     taking: "Getting the files", "Đang lấy file";
@@ -176,6 +210,11 @@ pub(crate) fn missing(lang: Lang, missing: Missing) -> &'static str {
             ("That name cannot be a file name.", "Tên này không đặt cho file được.")
         }
         Missing::Ticks => ("Tick at least one file.", "Đánh dấu ít nhất một file."),
+        Missing::TwoPlaces => ("Add at least two places.", "Thêm ít nhất hai nơi."),
+        Missing::Places => ("Add the places first.", "Thêm các nơi trước."),
+        Missing::Shares => {
+            ("No part of an archive was found there yet.", "Chưa thấy phần nào của kho ở đó.")
+        }
     };
     if lang == Lang::Vi { vi } else { en }
 }
@@ -527,15 +566,168 @@ pub(crate) fn health(lang: Lang, health: &Health) -> String {
     }
 }
 
+pub(crate) fn one_drive(lang: Lang, a: &Path, b: &Path) -> String {
+    let (a, b) = (a.display(), b.display());
+    pick(
+        lang,
+        format!(
+            "{a} and {b} are on one drive. If it fails, both are gone, unless a cloud program copies one of them away."
+        ),
+        format!(
+            "{a} và {b} nằm chung một ổ. Ổ hỏng là mất cả hai, trừ khi có chương trình đám mây chép đi."
+        ),
+    )
+}
+
+pub(crate) fn may_lose(lang: Lang, need: usize, total: usize) -> String {
+    let lose = total.saturating_sub(need);
+    pick(
+        lang,
+        format!("Any {need} of the {total} bring everything back: {lose} may be lost."),
+        format!("Bất kỳ {need} trong {total} nơi là lấy lại đủ: mất {lose} nơi vẫn không sao."),
+    )
+}
+
+pub(crate) fn who_can_open(lang: Lang, need: usize) -> String {
+    pick(
+        lang,
+        format!("Whoever holds {need} of the places can open it. Fewer show nothing."),
+        format!("Ai cầm {need} nơi thì mở được. Ít hơn thì không thấy gì."),
+    )
+}
+
+pub(crate) fn each_place(lang: Lang, bytes: u64) -> String {
+    let bytes = size(bytes);
+    pick(
+        lang,
+        format!("About {bytes} in each place, before packing."),
+        format!("Khoảng {bytes} ở mỗi nơi, khi chưa nén."),
+    )
+}
+
+pub(crate) fn not_reached(lang: Lang, place: &Path) -> String {
+    let place = place.display();
+    pick(lang, format!("{place} cannot be reached."), format!("Không vào được {place}."))
+}
+
+pub(crate) fn not_a_share(lang: Lang, path: &Path) -> String {
+    let path = path.display();
+    pick(lang, format!("{path} cannot be read as a part."), format!("Không đọc được {path}."))
+}
+
+pub(crate) fn archive(lang: Lang, head: &Head, here: usize) -> String {
+    let (name, day, need, total) = (head.name(), head.day(), head.need, head.total);
+    pick(
+        lang,
+        format!("Archive {name} of {day}: {here} of {total} parts are here, {need} are enough."),
+        format!("Kho {name} ngày {day}: có {here} trong {total} phần, đủ {need} là lấy lại được."),
+    )
+}
+
+pub(crate) fn scattered(lang: Lang, made: &Scattered) -> String {
+    let (count, bytes) = (files(lang, made.files), size(made.bytes));
+    let (need, total, each) = (made.head.need, made.head.total, size(made.head.file_len()));
+    pick(
+        lang,
+        format!("{count}, {bytes}, in {total} parts of {each}. Any {need} bring everything back."),
+        format!("{count}, {bytes}, chia {total} phần, mỗi phần {each}. Có {need} phần là đủ."),
+    )
+}
+
+pub(crate) fn came_back(lang: Lang, count: u64, lost: usize) -> String {
+    let all = count.saturating_add(u64::try_from(lost).unwrap_or(u64::MAX));
+    match (lost, count) {
+        (0, 1) => pick(lang, "The file is back".into(), "Đã lấy lại file".into()),
+        (0, _) => pick(
+            lang,
+            format!("All {} are back", files(lang, all)),
+            format!("Đã lấy lại đủ {}", files(lang, all)),
+        ),
+        _ => pick(
+            lang,
+            format!("{} of {} came back", grouped(lang, count), files(lang, all)),
+            format!("Lấy lại được {} trong {}", grouped(lang, count), files(lang, all)),
+        ),
+    }
+}
+
+pub(crate) fn can_lose(lang: Lang, count: usize) -> String {
+    match count {
+        0 => pick(
+            lang,
+            "Everything can come back, but no other place may be lost.".into(),
+            "Vẫn lấy lại được hết, nhưng không được mất thêm nơi nào.".into(),
+        ),
+        1 => pick(
+            lang,
+            "Everything can come back, even if one more place is lost.".into(),
+            "Lấy lại được hết, kể cả khi mất thêm một nơi.".into(),
+        ),
+        _ => pick(
+            lang,
+            format!("Everything can come back, even if {count} more places are lost."),
+            format!("Lấy lại được hết, kể cả khi mất thêm {count} nơi."),
+        ),
+    }
+}
+
+pub(crate) fn share_number(lang: Lang, share: usize) -> String {
+    let number = share + 1;
+    pick(lang, format!("Part {number}"), format!("Phần {number}"))
+}
+
+pub(crate) fn share_state(lang: Lang, state: &ShareState, stretches: u64) -> String {
+    if state.path.is_none() {
+        return pick(lang, "missing".into(), "bị thiếu".into());
+    }
+    let number = share_number(lang, state.share);
+    let what = if state.is_whole() {
+        pick(lang, "whole".into(), "lành".into())
+    } else if state.damaged > 0 {
+        let (hurt, all) = (grouped(lang, state.damaged), grouped(lang, stretches));
+        pick(
+            lang,
+            format!("damaged in {hurt} of {all} stretches"),
+            format!("hỏng {hurt} trong {all} đoạn"),
+        )
+    } else {
+        pick(lang, "damaged at its beginning or end".into(), "hỏng ở phần đầu hoặc cuối".into())
+    };
+    format!("{number}: {what}")
+}
+
+pub(crate) fn mended(lang: Lang, count: usize) -> String {
+    match count {
+        0 => pick(lang, "Nothing was written".into(), "Chưa ghi gì".into()),
+        1 => pick(lang, "One part is whole again".into(), "1 phần đã lành lại".into()),
+        _ => pick(
+            lang,
+            format!("{count} parts are whole again"),
+            format!("{count} phần đã lành lại"),
+        ),
+    }
+}
+
+pub(crate) fn still_missing(lang: Lang, count: usize) -> String {
+    match count {
+        1 => pick(
+            lang,
+            "One part is still missing. Add a new folder for it and mend again.".into(),
+            "Còn thiếu một phần. Thêm một thư mục mới cho nó rồi vá lại.".into(),
+        ),
+        _ => pick(
+            lang,
+            format!("{count} parts are still missing. Add a new folder for each and mend again."),
+            format!("Còn thiếu {count} phần. Thêm cho mỗi phần một thư mục mới rồi vá lại."),
+        ),
+    }
+}
+
 pub(crate) fn why(lang: Lang, reason: Reason, with_key: bool) -> Option<&'static str> {
     let (en, vi) = match reason {
         Reason::Stopped | Reason::Other => return None,
-        Reason::WrongKey if with_key => {
-            ("This key does not open the video.", "Khóa này không mở được video.")
-        }
-        Reason::WrongKey => {
-            ("This password does not open the video.", "Mật khẩu này không mở được video.")
-        }
+        Reason::WrongKey if with_key => ("This key does not open it.", "Khóa này không mở được."),
+        Reason::WrongKey => ("This password does not open it.", "Mật khẩu này không mở được."),
         Reason::KeyIsLocked => ("Type the password of this key.", "Nhập mật khẩu của khóa này."),
         Reason::NotOurs => (
             "No Pellicula data was found. It may be another video, or a copy that is too small or compressed too hard.",
@@ -587,6 +779,9 @@ mod tests {
             Missing::KeyName,
             Missing::KeyNameUnusable,
             Missing::Ticks,
+            Missing::TwoPlaces,
+            Missing::Places,
+            Missing::Shares,
         ];
         for reason in reasons {
             assert_ne!(missing(Lang::En, reason), missing(Lang::Vi, reason));

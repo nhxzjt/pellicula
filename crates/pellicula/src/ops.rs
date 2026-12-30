@@ -399,14 +399,14 @@ pub fn look(ffmpeg: &OsStr, inputs: &[PathBuf], meter: &Meter) -> Result<Option<
     Ok(format)
 }
 
-struct Metered<'a, W> {
+pub(crate) struct Metered<'a, W> {
     inner: W,
     meter: &'a Meter,
     closed: bool,
 }
 
 impl<'a, W> Metered<'a, W> {
-    fn new(inner: W, meter: &'a Meter) -> Self {
+    pub(crate) fn new(inner: W, meter: &'a Meter) -> Self {
         Self { inner, meter, closed: false }
     }
 }
@@ -427,7 +427,7 @@ impl<W: Write> Write for Metered<'_, W> {
 }
 
 /// Bytes of regular files under `path`, not following links, for progress.
-fn input_size(path: &Path) -> u64 {
+pub(crate) fn input_size(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
     if meta.is_file() {
         return meta.len();
@@ -590,7 +590,7 @@ pub fn into_place(output: &Path, work: impl FnOnce(&Path) -> Result<()>) -> Resu
 }
 
 /// Best-effort removal of a file or directory tree.
-fn remove(path: &Path) {
+pub(crate) fn remove(path: &Path) {
     for _ in 0..20 {
         let _ = if path.is_dir() { fs::remove_dir_all(path) } else { fs::remove_file(path) };
         if fs::symlink_metadata(path).is_err() {
@@ -598,6 +598,10 @@ fn remove(path: &Path) {
         }
         thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+pub(crate) fn was_cut_off(error: &anyhow::Error) -> bool {
+    has_io_kind(error, pipe::ABORTED)
 }
 
 fn has_io_kind(error: &anyhow::Error, kind: io::ErrorKind) -> bool {

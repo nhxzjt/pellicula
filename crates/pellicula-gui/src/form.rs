@@ -63,6 +63,9 @@ pub(crate) enum Missing {
     KeyName,
     KeyNameUnusable,
     Ticks,
+    TwoPlaces,
+    Places,
+    Shares,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lock {
@@ -116,7 +119,7 @@ pub(crate) fn new_place(output: &str) -> Result<(), Missing> {
     }
 }
 
-fn lock_ready(
+pub(crate) fn lock_ready(
     lock: Lock,
     (first, again): (&str, &str),
     key: Option<&Path>,

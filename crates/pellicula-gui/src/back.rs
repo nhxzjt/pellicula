@@ -373,7 +373,7 @@ fn walk(ui: &Ui, row: &Response, at: usize, last: usize) -> Option<usize> {
     Some(to.min(last)).filter(|&to| to != at)
 }
 
-fn new_folder() -> Option<PathBuf> {
+pub(crate) fn new_folder() -> Option<PathBuf> {
     let parent = rfd::FileDialog::new().pick_folder()?;
     let is_empty = std::fs::read_dir(&parent).is_ok_and(|mut inside| inside.next().is_none());
     Some(crate::form::free_name(&if is_empty { parent.join("files") } else { parent }))

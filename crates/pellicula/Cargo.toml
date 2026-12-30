@@ -25,10 +25,12 @@ clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
 fs4 = "1.1.1"
 getrandom = "0.4.3"
 lz4_flex = "0.14.2"
-pellicula-archive = { version = "0.7.2", path = "../pellicula-archive" }
-pellicula-codec = { path = "../pellicula-codec", version = "0.7.2" }
+pellicula-archive = { version = "1.0.0", path = "../pellicula-archive" }
+pellicula-codec = { path = "../pellicula-codec", version = "1.0.0" }
+pellicula-fec = { path = "../pellicula-fec", version = "1.0.0" }
 qrcode = { version = "0.15.0", default-features = false, features = ["svg"] }
 rpassword = "7.5.5"
+sha2 = "0.11.0"
 sys-locale = "0.3.2"
 
 [lints]
@@ -37,7 +39,8 @@ workspace = true
 [dev-dependencies]
 age = "0.13.0"
 lz4_flex = "0.14.2"
-pellicula-codec = { path = "../pellicula-codec", version = "0.7.2" }
+pellicula-codec = { path = "../pellicula-codec", version = "1.0.0" }
+sha2 = "0.11.0"
 rqrr = { version = "0.11.0", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
@@ -47,4 +50,4 @@ signal-hook = "0.3.18"
 landlock = "0.4.8"
 
 [target.'cfg(windows)'.dependencies]
-pellicula-winbox = { path = "../pellicula-winbox", version = "0.7.2" }
+pellicula-winbox = { path = "../pellicula-winbox", version = "1.0.0" }

@@ -12,6 +12,7 @@ use pellicula::forecast::{self, Contents};
 use pellicula::keys::{self, KeyKind, SecretString};
 use pellicula::meter::{Meter, is_cancelled};
 use pellicula::ops::{self, EncodeJob, Encoded, Health, LossReport, Recovered};
+use pellicula::places::{self, Checked, Gathered, Mended, ScatterJob, Scattered, Unlock};
 use pellicula::reason::{Reason, reason};
 
 use crate::gate::{Bytes, read_start};
@@ -23,12 +24,13 @@ pub(crate) enum Task {
     Make,
     Back,
     Check,
+    Places,
     Download,
     Keys,
 }
 
-pub(crate) const TASKS: [Task; 5] =
-    [Task::Make, Task::Back, Task::Check, Task::Download, Task::Keys];
+pub(crate) const TASKS: [Task; 6] =
+    [Task::Make, Task::Back, Task::Check, Task::Places, Task::Download, Task::Keys];
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tools {
@@ -83,6 +85,10 @@ pub(crate) enum Work {
     Check { videos: Vec<PathBuf>, secret: Option<Secret>, format: Option<u8> },
     Download { address: String, to: PathBuf },
     NewKey { path: PathBuf, password: Option<SecretString> },
+    Scatter { job: ScatterJob, secret: Option<Secret> },
+    Gather { places: Vec<PathBuf>, which: Option<String>, secret: Option<Secret>, to: PathBuf },
+    Care { places: Vec<PathBuf>, which: Option<String> },
+    Mend { places: Vec<PathBuf>, which: Option<String> },
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +106,9 @@ impl Work {
             Self::Check { .. } => Task::Check,
             Self::Download { .. } => Task::Download,
             Self::NewKey { .. } => Task::Keys,
+            Self::Scatter { .. } | Self::Gather { .. } | Self::Care { .. } | Self::Mend { .. } => {
+                Task::Places
+            }
         }
     }
 
@@ -107,6 +116,7 @@ impl Work {
         match self {
             Self::Show { secret, .. }
             | Self::Take { secret, .. }
+            | Self::Gather { secret: Some(secret), .. }
             | Self::Check { secret: Some(secret), .. } => secret.is_key(),
             _ => false,
         }
@@ -121,6 +131,9 @@ pub(crate) enum Doing {
     Checking,
     Fetching,
     Keying,
+    Cutting,
+    Reading,
+    Mending,
 }
 
 #[derive(Debug)]
@@ -136,6 +149,10 @@ pub(crate) enum Outcome {
     Taken { found: Recovered, to: PathBuf },
     Checked { health: Health, report: Option<LossReport>, video: Option<PathBuf> },
     KeyMade { path: PathBuf },
+    Scattered(Scattered),
+    Gathered { got: Gathered, to: PathBuf },
+    Cared(Checked),
+    Mended(Mended),
     Stopped,
     Failed { reason: Reason, text: String, with_key: bool, left: Option<PathBuf> },
 }
@@ -160,7 +177,10 @@ impl Job {
             Work::Make { .. } => Doing::Making,
             Work::Show { .. } => Doing::Listing,
             Work::NewKey { .. } => Doing::Keying,
-            Work::Take { .. } => Doing::Taking,
+            Work::Take { .. } | Work::Gather { .. } => Doing::Taking,
+            Work::Scatter { .. } => Doing::Cutting,
+            Work::Care { .. } => Doing::Reading,
+            Work::Mend { .. } => Doing::Mending,
             Work::Check { .. } => Doing::Checking,
             Work::Download { .. } => Doing::Fetching,
         };
@@ -235,7 +255,7 @@ impl Job {
 
 fn run(tools: &Tools, work: &Work, meters: &[Arc<Meter>]) -> Outcome {
     let left = match work {
-        Work::Take { to, .. } => Some(to),
+        Work::Take { to, .. } | Work::Gather { to, .. } => Some(to),
         _ => None,
     };
     attempt(tools, work, meters).unwrap_or_else(|error| {
@@ -314,6 +334,30 @@ fn attempt(tools: &Tools, work: &Work, meters: &[Arc<Meter>]) -> Result<Outcome>
             }
             keys::generate(path, password.clone(), KeyKind::Hybrid)?;
             Outcome::KeyMade { path: path.clone() }
+        }
+        Work::Scatter { job, secret } => {
+            let lock = match secret {
+                Some(secret) => places::Lock::With(secret.locks()?),
+                None => places::Lock::Shares,
+            };
+            Outcome::Scattered(places::scatter(job, lock, meter)?)
+        }
+        Work::Gather { places, which, secret, to } => {
+            let unlock = match secret {
+                Some(secret) => Unlock::With(secret.opens()?),
+                None => Unlock::Shares,
+            };
+            let limit = ops::default_limit(to).unwrap_or(u64::MAX);
+            let vault = places::look(places)?.choose(which.as_deref())?;
+            let got = vault.gather(unlock, to, &[], limit, meter)?;
+            Outcome::Gathered { got, to: to.clone() }
+        }
+        Work::Care { places, which } => {
+            Outcome::Cared(places::look(places)?.choose(which.as_deref())?.check(meter)?)
+        }
+        Work::Mend { places, which } => {
+            let looked = places::look(places)?;
+            Outcome::Mended(looked.choose(which.as_deref())?.mend(&looked, meter)?)
         }
     })
 }

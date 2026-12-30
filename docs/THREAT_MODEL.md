@@ -1,7 +1,8 @@
 # Threat model
 
 Pellicula turns files into a video that survives lossy re-encoding, and turns
-such a video back into the files. This document states what the tool
+such a video back into the files. It also cuts files over several places, so
+that some may be lost. This document states what the tool
 protects, against whom, and what it deliberately does not attempt.
 
 ## What is protected
@@ -11,6 +12,7 @@ protects, against whom, and what it deliberately does not attempt.
 | File contents | Confidentiality, integrity |
 | File names, sizes, directory layout, timestamps | Confidentiality, integrity |
 | Keys and passphrases | Confidentiality |
+| Files cut over several places | Fewer shares than are needed show no contents, names or key; any set that is large enough gives everything back |
 | The machine running the decoder | Not compromised by a hostile video |
 
 ## Who we defend against
@@ -33,6 +35,10 @@ written outside the chosen output directory.
 **A4. The supply chain.** A compromised dependency, CI action or release
 artifact.
 
+**A5. Whoever holds or finds some of the shares.** A cloud provider, a thief
+with one USB drive, a friend who keeps one. They must learn nothing from fewer
+shares than are needed, and must not be able to make a wrong file.
+
 ## How each is addressed
 
 | Threat | Measure |
@@ -49,6 +55,8 @@ artifact.
 | A3 decompression bomb | LZ4 cannot expand by more than about 255 times. `decode` writes at most the free space of the folder it writes into (less 64 MB) unless `--max-size` says otherwise, refuses archives of more than 500,000 entries or 64 MB of names, and refuses a path that would be too long to open later. |
 | A3 archive path tricks | The archive format has no links or absolute paths. Extraction goes into a directory that must not exist, refuses unsafe names, never overwrites, and never writes through a directory it did not create. |
 | A4 dependency compromise | Few dependencies, lock file enforced, advisory and licence checks on every push and daily, CI actions pinned by commit, releases with checksums and a bill of materials. |
+| A5 reads a share | A share holds a block of an age file and, for an archive without a password, one Shamir share of its key. With fewer than K shares every key is equally likely (a test counts this for every value), and the age file cannot be opened. What shows: the size, the day, K and N, and that it is a Pellicula share. Whoever holds K shares of an archive without a password can open it: that is its purpose, and both programs say so when it is made. |
+| A5 changes a share | Every block is compared with a SHA-256 that all shares carry. A share that lies about its own sums is outvoted by K others that agree. What gets through is stopped by the authentication of age and by the SHA-256 of every file: a wrong file is never given back. |
 | Key exposure | Secrets are never accepted as command-line arguments or environment variables and never logged. Key files are written under a temporary name readable by the user alone (mode 0600; on Windows the access list is cut to the user), and the key and its `.pub` file appear together or not at all; they are never overwritten. `keygen --passphrase` locks the key file with a passphrase (an age file; the `age` tool opens it too). |
 
 ## Confinement of FFmpeg
@@ -102,7 +110,13 @@ downloader has a container of its own.
 - **The sandbox has limits.** On Linux, UDP is not blocked, and kernels
   older than 6.7 do not block TCP. On macOS, files outside `/Users` stay
   readable and `sandbox-exec` is deprecated by Apple, though still shipped.
-- **The approximate size is visible.** Padding hides the exact length; the
+- **A share that was changed on purpose can block, not deceive.** The sums in the
+  shares are not keyed, so somebody who can write to K places can make the
+  archive unreadable, and with K = 1 one changed copy may have to be left out
+  by hand. Damage by accident is always told apart.
+- **Shares show the size exactly to within K bytes** of the locked, compressed data;
+  they are not padded.
+- **The approximate size of a video is visible.** Padding hides the exact length; the
   number of frames still shows the size to within about 12 %.
 - **Provenance attestation is produced only when the repository is public.**
 - **The age library used has not had an independent audit, and neither has

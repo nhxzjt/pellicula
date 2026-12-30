@@ -10,6 +10,7 @@ Examples:
   pellicula encode album album.mp4      make a video, asking for a passphrase
   pellicula verify album.mp4            check that it can still be decoded
   pellicula decode album.mp4 restored   get the files back
+  pellicula scatter album E: F: G: -n 2    one locked archive over several places
   pellicula encode -h                   options and examples of one command
 
 Exit status: 0 on success, 1 on failure, 2 when the command line is wrong.";
@@ -69,6 +70,35 @@ Examples:
   pellicula verify back.mp4
   pellicula verify a.001.mp4 a.002.mp4  every part, in order";
 
+pub(crate) const SCATTER: &str = "\
+Examples:
+  pellicula scatter album E: F: G: -n 2             any two of the three bring it back
+  pellicula scatter album A B C D E -n 3 -k         no password: any three places open it
+  pellicula scatter album A B C -n 2 -R my.key.pub  for the holder of my.key
+
+A place is a folder: a USB drive, another disk, a folder that a cloud program keeps in
+step, a share on another computer. Each gets one file. With -n 2 of 3 places, each file is
+half the size of the archive. Take a drive out only after the program has finished.";
+
+pub(crate) const GATHER: &str = "\
+Examples:
+  pellicula gather E: G: restored                 everything, into a new folder
+  pellicula gather E: G: one --only album/a.bin   just that file
+  pellicula gather E: G: --list                   what is inside";
+
+pub(crate) const CHECK: &str = "\
+Examples:
+  pellicula check E: F: G:     reads every byte; no password is needed
+
+Exit status 1 when a share is missing or damaged, even if nothing is lost yet.";
+
+pub(crate) const MEND: &str = "\
+Examples:
+  pellicula mend E: F: G:      repairs damaged shares where they are
+  pellicula mend E: F: H:      H: is new: it gets the share that is missing
+
+No password is needed. The new share is the same as the lost one, byte for byte.";
+
 #[cfg(test)]
 mod tests {
     use clap::error::ErrorKind;
@@ -84,7 +114,10 @@ mod tests {
 
     #[test]
     fn every_example_is_a_valid_command() {
-        let texts = [MAIN, KEYGEN, ENCODE, DECODE, FETCH, CALIBRATE, LIST, VERIFY, DOCTOR];
+        let texts = [
+            MAIN, KEYGEN, ENCODE, DECODE, FETCH, CALIBRATE, LIST, VERIFY, DOCTOR, SCATTER, GATHER,
+            CHECK, MEND,
+        ];
         let mut seen = 0;
         for line in texts.iter().flat_map(|text| text.lines()) {
             let Some(line) = line.strip_prefix("  pellicula ") else { continue };
@@ -99,6 +132,6 @@ mod tests {
                 assert_eq!(error.kind(), ErrorKind::DisplayHelp, "{example}: {error}");
             }
         }
-        assert_eq!(seen, 25);
+        assert_eq!(seen, 35);
     }
 }
