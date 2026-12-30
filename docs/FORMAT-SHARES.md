@@ -97,12 +97,12 @@ others. The factor K xor j makes block K the plain xor of all data blocks.
 
 ## 5. The key in the shares
 
-Only for archives locked with the shares. The secret is the text of the
-private age key, one line in capitals as `age-keygen -pq` writes it, without a line end. Each of its bytes is the value at 0 of
-a random polynomial of degree K - 1 over the same field (Shamir's scheme); share i
-holds the values at the point i + 1. From K shares the byte is the usual
-interpolation at 0. With fewer, every value of the byte is equally likely; a test
-counts this for all values.
+Only for archives locked with the shares. The secret is the text of the private
+age key, one line in capitals as `age-keygen -pq` writes it, without a line end.
+Each of its bytes is the value at 0 of a random polynomial of degree K - 1 over
+the same field (Shamir's scheme); share i holds the values at the point i + 1.
+From K shares the byte is the usual interpolation at 0. With fewer, every value of
+the byte is equally likely; a test counts this for all values.
 
 ## 6. Reading
 

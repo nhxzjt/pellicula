@@ -1,4 +1,4 @@
-# Proofs for format 2
+# Proofs
 
 What was measured, with which command, on which machine, and what came out, bad numbers
 included. Nothing here was tuned until it passed; the cases were fixed before the runs. All
@@ -388,6 +388,27 @@ format, the codec and the command line were built and tested with 1.87.0
 (`cargo +1.87.0 test --release --locked -p pellicula-format -p pellicula-codec`): all tests passed
 (5, 7, 5, 4, 15, 42 tests in the files; 0 failed). The tests of the command line crate were only
 compiled with 1.87 (`--no-run`), not run.
+
+## B9. Parts over several places
+
+One file of random bytes is cut over folders with `scatter` and a passphrase, checked, brought back after
+as many parts as may be missing were deleted, compared byte for byte, mended and checked again. 2026-12-29,
+release build of 1.0.0, Windows 11, Core i9-14900KS, one run each. All folders were on one fast internal
+drive, so the times show what the program costs; with USB drives or a network the drives set the pace.
+Reading a passphrase costs about 1.2 s by design, in cutting and in bringing back.
+
+| File (MiB) | Enough | Space used / file | `scatter` | `check` | `gather` | `mend` | Bytes equal, parts whole again |
+|---|---|---|---|---|---|---|---|
+| 100 | 2 of 3 | 1.53 | 1.4 s | 0.1 s | 1.4 s | 0.2 s | yes |
+| 100 | 3 of 5 | 1.70 | 1.4 s | 0.1 s | 1.5 s | 0.2 s | yes |
+| 100 | 6 of 9 | 1.53 | 1.5 s | 0.0 s | 1.4 s | 0.1 s | yes |
+| 1000 | 2 of 3 | 1.51 | 2.7 s | 0.5 s | 3.5 s | 1.9 s | yes |
+| 1000 | 3 of 5 | 1.68 | 4.2 s | 0.4 s | 3.6 s | 1.9 s | yes |
+| 1000 | 6 of 9 | 1.51 | 3.9 s | 0.3 s | 3.3 s | 1.1 s | yes |
+
+Three copies of the same file take 3 times the space and survive two losses; 3 of 5 takes 1.7 times and
+survives two as well. Not measured: drives that fail while a part is being written, and cloud programs that
+change a file while they copy it. A changed part is found by `check` and rebuilt by `mend`.
 
 ## Open
 

@@ -101,9 +101,10 @@ If more is damaged than can be repaired, the files beside the damage still come 
 and the others are named. Two places on one drive are pointed out, because they fail
 together.
 
-Measured on a desktop with one NVMe disk, 700 MB that cannot be compressed, three places, two
-needed: cutting took 2.0 s, checking every byte 0.6 s, bringing back 3.0 s. USB drives
-and networks are slower than that and decide the time.
+Measured on a desktop with one NVMe disk: 1 GB that cannot be compressed, five places,
+three needed. Cutting took 4.2 s, checking every byte 0.4 s, bringing back 3.6 s with two
+places gone, and mending those two 1.9 s ([all numbers](docs/PROOFS.md)). USB drives and
+networks are slower than that and decide the time.
 
 A part is an ordinary file. It can be put into a video with `encode` like any other, so a
 video host can be one of the places. [The format](docs/FORMAT-SHARES.md) is written down.
@@ -126,6 +127,8 @@ arrow keys, to see the time and the files that lie there. Every job can be
 stopped; nothing half-written is left behind.
 
 ![The app, making a video](docs/app.png)
+
+![The app after a check: one place is damaged, one is gone, nothing is lost](docs/places.png)
 
 **Step by step in a terminal.** Run `pellicula` with no arguments (or
 double-click it) and it asks what to do, one question at a time.
